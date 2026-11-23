@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ascend-kernel"
+version = "0.1.0"
+description = "Triton, TileLang, and CATLASS kernels for Huawei Ascend NPUs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "jianzhnie" }]
+keywords = ["ascend", "npu", "triton", "tilelang", "catlass", "kernels"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "build>=1.2",
+    "pre-commit>=3.7",
+    "pytest>=8",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+ascend-kernel = "ascendkernel.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jianzhnie/AscendKernel"
+
+[tool.setuptools.packages.find]
+include = ["ascendkernel*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ascendkernel", "tests", "benchmarks", "examples"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["F811", "E402"]
