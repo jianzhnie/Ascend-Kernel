@@ -16,3 +16,25 @@ repos:
       - id: check-merge-conflict
       - id: mixed-line-ending
         args: ["--fix=lf"]
+  - repo: local
+    hooks:
+      - id: leading-underscore-names
+        name: leading-underscore class, function, and attribute names
+        entry: python3 scripts/check_leading_underscore.py
+        language: system
+        types: [python]
+        files: ^(ascendkernel|tests)/
+        exclude: ^ascendkernel/vendor/
+      - id: if-else-required
+        name: if statements must have else
+        entry: python3 scripts/check_if_else.py
+        language: system
+        types: [python]
+        files: ^ascendkernel/
+        exclude: ^ascendkernel/vendor/
+      - id: doc-heading-structure
+        name: document heading structure (one H1, max H3)
+        entry: python3 scripts/check_doc_headings.py
+        language: system
+        types: [markdown]
+        files: ^docs/
