@@ -1,10 +1,6 @@
 # Coding style
 
-This document describes the coding style for human contributors and AI agents.
-Sources: the [style prompt and do/don't examples](https://github.com/zhaochenyang20/sglang-diffusion-routing/issues/32#issuecomment-5651721937)
-and [additional anti-pattern examples](https://github.com/zhaochenyang20/sglang-diffusion-routing/issues/32#issuecomment-5650093336),
-including [discarded parameters](https://github.com/zhaochenyang20/sglang-diffusion-routing/issues/32#issuecomment-5673011724)
-and [f-strings plus no backticks in comments](https://github.com/zhaochenyang20/sglang-diffusion-routing/issues/32#issuecomment-5734141980).
+This document describes the coding style for human contributors and AI agents working on Triton, TileLang, and CATLASS kernels for Ascend NPUs.
 
 ## Principles
 
@@ -217,31 +213,9 @@ section below is the rule.
 ## CONTROL FLOW
 
 - Validate inputs and preconditions before the main logic. Organize conditions
-  into mutually exclusive if/elif/else branches. Keep the main execution path
-  in the final branch.
-- Every `if` has an `else`, or belongs to one `if`/`elif`/`else` chain that ends
-  in `else`. A short `if` is where this gets skipped, and a short `if` without
-  `else` is still a violation. Raising, returning, or calling one function does
-  not exempt it. When the other branch does nothing, write `else: pass`. Do not
-  drop the `else` to save a line.
-
-  Wrong:
-
-  ```python
-  if session is not None:
-      close_session(session)
-  payload.data = {"closed": True}
-  ```
-
-  Right:
-
-  ```python
-  if session is not None:
-      close_session(session)
-  else:
-      pass
-  payload.data = {"closed": True}
-  ```
+  into mutually exclusive if/elif/else branches where appropriate.
+- Prefer clear branches and early returns over deeply nested code. Do not add a
+  redundant `else` or `else: pass` when the other branch has no work to do.
 
 ## LOGGING
 
@@ -267,25 +241,19 @@ section below is the rule.
 - Do not ship a YAML file that is "documentation only" and never loaded.
 - Define a constant used by only one module in that module; do not create a
   cross-file import solely for it.
-- Parameters flow top-down. A default owned by pipeline or stage config
-  (FactoryArgs, StageConfig, CLI) is written once at that layer and passed
-  down. Do not re-declare the same value as a lower-layer module constant or
-  factory default. The factory takes the knobs as required parameters and
-  forwards them; it does not invent a second copy of the policy.
-  Wrong: `CODE2WAV_MAX_BATCH_SIZE = 8` in stages.py plus
-  `FactoryArgs(max_batch_size=8)` in config.py. Right: only the config
-  FactoryArgs; `create_code2wav_executor(..., max_batch_size: int, ...)`.
+- Parameters flow top-down. A default owned by the public kernel wrapper or its
+  configuration is written once and passed down. Do not re-declare the same
+  value in the wrapper, autotune configuration, and kernel implementation.
+  Tuning parameters should have one clear owner and remain reproducible.
 
 ## IMPORTS
 
 - Group: stdlib / third-party / local, blank-line separated, alphabetical within group.
 - Manage import paths consistently at the project level. Don’t patch sys.path ad hoc in individual files.
-- **Import at module scope. This is a hard requirement.** Do not import
-  inside a function, method, or factory. A heavy dependency is not a reason
-  to hide the import, and neither is a circular import. Wrong: `from
-  ascendkernel.models.minicpm_o.components.token2wav.vocoder import Token2Wav`
-  as the first line of `MiniCPMOCode2Wav.__init__`. Right: the same import
-  at module scope.
+- Import at module scope by default. Do not import inside a function merely to
+  hide a circular dependency. Lazy imports are acceptable for optional hardware
+  backends such as torch_npu, Triton, TileLang, and CATLASS, provided a missing
+  dependency produces a clear error when that backend is used.
 - If two modules would import each other, break the cycle so both imports
   stay at the top of the file. Do not move one of them into a function, and
   do not park one after a class: the other import order still fails while
@@ -299,17 +267,100 @@ section below is the rule.
   `__init__.py`. Keep package re-exports minimal and define an explicit
   `__all__`; no wildcard imports. For third-party libraries, prefer their
   documented public import paths (e.g. `from pydantic import BaseModel`).
-- Do not import a class or factory from a sibling model package. Shared
-  runtime belongs in ascendkernel/scheduling (or another non-model module).
-  Wrong: MiniCPM-o stages importing Qwen3-Omni StreamingDetokenizeScheduler.
-  Right: both models import the shared scheduler and pass their own
-  build_result.
+- Keep backend-specific imports inside `ascendkernel/triton/`,
+  `ascendkernel/tilelang/`, and `ascendkernel/catlass/`. Importing the top-level
+  package must not require every optional backend. Share utilities only when
+  they are genuinely backend-independent.
+
+## ASCEND KERNEL CONTRACTS
+
+Every public kernel wrapper must document or make explicit:
+
+- Supported shapes, dimension constraints, dtypes, layouts, and device requirements.
+- Whether inputs may be mutated and whether outputs are newly allocated.
+- Alignment, contiguity, broadcasting, and accumulation-precision assumptions.
+- Backend and CANN version requirements when they affect compatibility.
+
+Validate unsupported user inputs at the Python boundary with clear exceptions.
+Use assertions for internal kernel invariants, not user-input validation. Keep
+validation that affects hot-path performance outside the inner kernel. Do not
+silently substitute a CPU implementation when an NPU backend is unavailable.
+
+## NUMERICAL CORRECTNESS
+
+- Compare against an independent reference implementation, normally PyTorch
+  with a well-defined accumulation dtype.
+- Use tolerances appropriate to dtype, operation, accumulation order, and input
+  scale. Never copy tolerances between kernels without justification.
+- Test small, boundary, and representative shapes, including dimensions not
+  divisible by block or tile sizes.
+- Cover every advertised dtype and layout. Explicitly test rejection of
+  unsupported cases.
+- Include non-finite or denormal inputs only when their behavior is part of the
+  contract.
+- Seed random inputs when reproducibility matters. Avoid expected values that
+  duplicate the implementation formula.
+- Synchronize the device before transferring or comparing outputs.
+
+## PERFORMANCE AND BENCHMARKING
+
+- Benchmark through the same public wrapper users call, and state any excluded
+  setup or allocation costs.
+- Warm up compilation and caches before measuring. Do not include first-call
+  JIT compilation in steady-state timings unless cold-start latency is the
+  metric.
+- Synchronize the NPU before stopping host timers, or use device events
+  correctly. Asynchronous launches without final synchronization do not produce
+  a valid timing result.
+- Report backend, Ascend device, CANN and framework versions, shape, dtype,
+  layout, tuning parameters, warmup count, and iteration count.
+- Use fixed inputs and sufficient repetitions. Report a robust statistic such
+  as median, and include variability when results are noisy.
+- Compare against a meaningful baseline at identical shapes and dtypes. Never
+  claim a speedup from unsynchronized or differently configured runs.
+- Keep benchmark thresholds out of ordinary correctness tests. Performance
+  regressions need controlled, repeatable measurements.
+
+## BACKEND GUIDANCE
+
+### Triton
+
+- Keep tensor indexing, masking, and boundary handling explicit. Test partial
+  tiles.
+- Name meta-parameters consistently and keep autotuning search spaces bounded
+  and reproducible.
+- Ensure autotune keys include every shape or layout property that changes
+  specialization.
+- Avoid unsupported implicit dtype conversions; make accumulation and output
+  dtypes explicit.
+
+### TileLang
+
+- Keep tile sizes, pipeline stages, memory scopes, and synchronization
+  assumptions visible in the implementation.
+- Document layout transformations and alignment requirements.
+- Validate both compilation and execution for every advertised TileLang and
+  CANN combination.
+
+### CATLASS and C++
+
+- Follow the surrounding CATLASS style for templates, namespaces, formatting,
+  and build integration.
+- Prefer standard C++ and CATLASS primitives over duplicate local utilities.
+- Keep host/device boundaries, tensor descriptors, alignment, and workspace
+  ownership explicit.
+- Do not add generated binaries, profiler output, or build directories to
+  version control.
 
 ## TOOLING
 
 - This repository already configures linting, formatting, and other checks in
   [.pre-commit-config.yaml](/.pre-commit-config.yaml). Run
-  `pre-commit run --all-files` before completing a change.
+  `pre-commit run --all-files` before completing a change, together with the
+  relevant `ruff` and `pytest` checks.
+- Run NPU correctness tests and benchmarks on the target device when available.
+  If hardware or a backend is unavailable, state that limitation explicitly
+  instead of treating static checks as kernel validation.
 
 ## TESTS
 
@@ -341,14 +392,16 @@ section below is the rule.
   tolerance widens only after the inputs are seeded, from a measured
   distribution.
 - Fakes and fixtures that several test files share live in
-  `tests/unit_test/fixtures/`; a test file never imports another test file.
+  `tests/fixtures/`; a test file never imports another test file.
 - Test the public contract (inputs → outputs), not internal layout.
   Do not snapshot helper tuples, page tables, prefix sums, or other
   encodings that can change without changing behavior. A representation
   refactor that preserves the caller's result should not break tests.
 - Do not add a new test file for one case that belongs next to the
-  existing suite. Put GPU or optional-backend cases on the same module
-  with a marker; skip when that backend is absent. A case that needs CUDA
-  carries `pytest.mark.accelerator`, or no CI lane runs it.
+  existing suite. Put NPU or optional-backend cases on the same module
+  with a marker; skip only when that backend is genuinely unavailable. A case
+  that needs Ascend hardware carries `pytest.mark.npu`, or no CI lane runs it.
+  Performance benchmarks carry `pytest.mark.benchmark` and are not correctness
+  tests.
 - Test actual failure contracts and supported fallback paths;
   do not add tests solely to preserve speculative recovery scaffolding.

@@ -41,6 +41,10 @@ include = ["ascendkernel*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "npu: requires an Ascend NPU and the matching backend",
+    "benchmark: performance benchmark (not a correctness test)",
+]
 
 [tool.ruff]
 line-length = 88

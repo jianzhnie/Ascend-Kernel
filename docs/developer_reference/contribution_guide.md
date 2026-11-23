@@ -1,54 +1,44 @@
 # Contribution Guide
 
-Run the repository's pre-commit checks before opening a pull request. From the repository root:
+## Development workflow
+
+Create a virtual environment for the CANN and backend versions used by the target device, then install the project in editable mode:
 
 ```bash
+python -m pip install -e '.[dev]'
+pre-commit install
+```
+
+Do not install generic PyPI builds of `torch`, `torch_npu`, Triton, TileLang, or CATLASS over versions required by the Ascend software stack.
+
+## Kernel changes
+
+Each new or modified kernel should include, as applicable:
+
+1. The implementation under the corresponding backend directory.
+2. A public contract covering shape, dtype, layout, device, mutation, and accumulation behavior.
+3. Numerical comparisons against an independent reference, normally PyTorch.
+4. Boundary-shape and supported-dtype tests.
+5. A reproducible benchmark with warmup and NPU synchronization.
+6. Documentation for new compatibility requirements or tuning parameters.
+
+Keep backend dependencies optional. An unavailable backend should produce a clear error when used, not a silent CPU fallback.
+
+## Correctness and performance evidence
+
+Pull requests should identify the device, CANN version, backend version, tested shapes and dtypes, and commands used. Performance claims should include the baseline, timing method, warmup and iteration counts, and median or another robust statistic.
+
+If no Ascend device is available, report only the checks that actually ran. Static analysis and CPU-only tests do not establish NPU correctness or performance.
+
+## Pre-submit checks
+
+From the repository root, run:
+
+```bash
+ruff check .
+ruff format --check .
+pytest
 pre-commit run --all-files
 ```
 
-If a hook modifies files, review its changes and run the checks again.
-
-## Naming and lint checks
-
-Use public names for classes, functions, methods, and attributes defined in `ascendkernel/` and `tests/`. The leading-underscore lint hook checks every Python file under those directories, including new model packages and test suites. It flags class and function definitions, every attribute read or write, and string names passed to `getattr`. It ignores vendor copies, dunder names such as `__init__`, a lone `_`, and definitions inside functions.
-
-A name inherited from an upstream object still fails the check. Keep that spelling, and mark the line:
-
-```python
-session_request._omni_prompt_cache_key = adapter_request._omni_prompt_cache_key  # noqa: leading-underscore
-```
-
-When a local definition must keep a name because an external interface requires it, put `# noqa: leading-underscore` on that line and explain why:
-
-```python
-class ExternalAdapter(ExternalBase):
-    # ExternalBase calls this hook by its exact name.
-    def _required_external_hook(self):  # noqa: leading-underscore
-        return self.state
-```
-
-The exemption keeps the definition out of lint violations and automatic renames. Its references retain the same name. A comment such as `# skip leading-underscore class and function names` is not an exemption.
-
-The pre-commit hook runs `scripts/check_leading_underscore.py` and only reports violations. It does not rewrite files. To rename violating class and function definitions and their references within the same file, run the fixer and review the diff:
-
-```bash
-python scripts/check_leading_underscore.py --fix
-```
-
-The fixer never renames attributes, and it does not update callers in other files, pytest fixture parameters, or string references such as `monkeypatch.setattr(module, "_name", ...)`. Rename those by hand, preserve third-party API names, and update those references explicitly.
-
-Every `if` checked under `ascendkernel/` (excluding `ascendkernel/vendor/`) must have an `else`, or belong to an `if`/`elif` chain that ends in `else`. Returning, raising, or a one-line body does not exempt it. There is no `# noqa` exemption. Prefer an `else` branch that does real work. At least write `else: pass`.
-
-The pre-commit hook runs `scripts/check_if_else.py` and only reports violations. It does not rewrite files. When the other branch truly does nothing, insert `else: pass` yourself, or run the fixer:
-
-```bash
-python scripts/check_if_else.py --fix
-```
-
-## Write documentation
-
-Each Markdown file under `docs/` must contain exactly one level-1 heading and must not use headings deeper than level 3. Check the heading structure with:
-
-```bash
-python scripts/check_doc_headings.py
-```
+If a hook modifies files, review the changes and run the checks again. Also run the relevant NPU tests and benchmarks on supported hardware when available.

@@ -30,8 +30,6 @@ def doctor() -> int:
     if not torch.npu.is_available():
         print("NPU: unavailable (torch_npu is installed, but no device is accessible)")
         return 0
-    else:
-        pass
 
     count = torch.npu.device_count()
     print(f"NPU: {count} device(s) available")
@@ -48,11 +46,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "doctor":
         return doctor()
-    else:
-        return 1
+    return 1
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-else:
-    pass

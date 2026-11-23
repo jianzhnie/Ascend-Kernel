@@ -46,6 +46,8 @@ python -m ascendkernel.cli doctor
 
 ## 开发规范
 
+完整规范见 [开发指南](docs/developer_reference/contribution_guide.md) 和 [编码规范](.agent/skills/code-review/coding-style.md)。
+
 新增 Kernel 时，建议同时提供：
 
 - 对应后端目录下的实现；
