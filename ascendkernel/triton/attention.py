@@ -227,6 +227,121 @@ def flash_attention_forward(
 
 if triton is not None:
 
+    @triton.jit
+    def attention_query_backward_kernel(
+        query_pointer,
+        key_pointer,
+        value_pointer,
+        grad_output_pointer,
+        log_sum_exp_pointer,
+        delta_pointer,
+        grad_query_pointer,
+        attention_mask_pointer,
+        HAS_ATTENTION_MASK: tl.constexpr,
+        query_length: tl.constexpr,
+        key_length: tl.constexpr,
+        head_dimension: tl.constexpr,
+        value_dimension: tl.constexpr,
+        query_heads: tl.constexpr,
+        key_value_heads: tl.constexpr,
+        scale: tl.constexpr,
+        IS_CAUSAL: tl.constexpr,
+        BLOCK_QUERIES: tl.constexpr,
+        BLOCK_KEYS: tl.constexpr,
+        BLOCK_HEAD: tl.constexpr,
+        BLOCK_VALUE: tl.constexpr,
+    ):
+        query_tile_id = tl.program_id(0)
+        batch_head_index = tl.program_id(1)
+        batch_index = batch_head_index // query_heads
+        query_head_index = batch_head_index % query_heads
+        key_value_head_index = query_head_index // (query_heads // key_value_heads)
+        query_indices = query_tile_id * BLOCK_QUERIES + tl.arange(0, BLOCK_QUERIES)
+        head_indices = tl.arange(0, BLOCK_HEAD)
+        value_indices = tl.arange(0, BLOCK_VALUE)
+        query_mask = query_indices < query_length
+        query_base = query_pointer + batch_head_index * query_length * head_dimension
+        grad_output_base = (
+            grad_output_pointer + batch_head_index * query_length * value_dimension
+        )
+        query = tl.load(
+            query_base
+            + query_indices[:, None] * query_heads * head_dimension
+            + head_indices,
+            mask=query_mask[:, None] & (head_indices[None, :] < head_dimension),
+            other=0.0,
+        )
+        grad_output = tl.load(
+            grad_output_base
+            + query_indices[:, None] * query_heads * value_dimension
+            + value_indices,
+            mask=query_mask[:, None] & (value_indices[None, :] < value_dimension),
+            other=0.0,
+        )
+        log_sum_exp = tl.load(
+            log_sum_exp_pointer + batch_head_index * query_length + query_indices,
+            mask=query_mask,
+            other=0.0,
+        )
+        delta = tl.load(
+            delta_pointer + batch_head_index * query_length + query_indices,
+            mask=query_mask,
+            other=0.0,
+        )
+        key_base = (
+            key_pointer + batch_index * key_length * key_value_heads * head_dimension
+        )
+        key_base += key_value_head_index * head_dimension
+        value_base = (
+            value_pointer + batch_index * key_length * key_value_heads * value_dimension
+        )
+        value_base += key_value_head_index * value_dimension
+        grad_query = tl.zeros((BLOCK_QUERIES, BLOCK_HEAD), dtype=tl.float32)
+        for key_start in range(0, key_length, BLOCK_KEYS):
+            key_indices = key_start + tl.arange(0, BLOCK_KEYS)
+            key = tl.load(
+                key_base
+                + key_indices[:, None] * key_value_heads * head_dimension
+                + head_indices,
+                mask=(key_indices[:, None] < key_length)
+                & (head_indices[None, :] < head_dimension),
+                other=0.0,
+            )
+            scores = tl.dot(query, tl.trans(key)) * scale
+            score_mask = key_indices[None, :] < key_length
+            if HAS_ATTENTION_MASK:
+                score_mask &= tl.load(
+                    attention_mask_pointer
+                    + batch_index * query_length * key_length
+                    + query_indices[:, None] * key_length
+                    + key_indices[None, :]
+                )
+            if IS_CAUSAL:
+                score_mask &= key_indices[None, :] <= (
+                    query_indices[:, None] + key_length - query_length
+                )
+            probabilities = tl.exp(scores - log_sum_exp[:, None])
+            probabilities = tl.where(score_mask, probabilities, 0.0)
+            value = tl.load(
+                value_base
+                + key_indices[:, None] * key_value_heads * value_dimension
+                + value_indices,
+                mask=(key_indices[:, None] < key_length)
+                & (value_indices[None, :] < value_dimension),
+                other=0.0,
+            )
+            grad_probabilities = tl.dot(grad_output, tl.trans(value))
+            grad_scores = probabilities * (grad_probabilities - delta[:, None]) * scale
+            grad_query = tl.dot(grad_scores.to(key.dtype), key, grad_query)
+        tl.store(
+            grad_query_pointer
+            + batch_head_index * query_length * head_dimension
+            + query_indices[:, None] * query_heads * head_dimension
+            + head_indices,
+            grad_query,
+            mask=query_mask[:, None] & (head_indices[None, :] < head_dimension),
+        )
+
     class FlashAttentionFunction(torch.autograd.Function):
         @staticmethod
         def forward(
@@ -254,7 +369,34 @@ if triton is not None:
             query, key, value, output, log_sum_exp = context.saved_tensors
             grad_output = grad_output.contiguous()
             delta = (grad_output.float() * output.float()).sum(-1).permute(0, 2, 1)
-            grad_query = torch.zeros_like(query)
+            grad_query = torch.empty_like(query)
+            attention_query_backward_kernel[
+                (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
+            ](
+                query,
+                key,
+                value,
+                grad_output,
+                log_sum_exp,
+                delta,
+                grad_query,
+                grad_output
+                if context.attention_mask is None
+                else context.attention_mask,
+                query.shape[1],
+                key.shape[1],
+                query.shape[3],
+                value.shape[3],
+                query.shape[2],
+                key.shape[2],
+                context.scale,
+                HAS_ATTENTION_MASK=context.attention_mask is not None,
+                IS_CAUSAL=context.is_causal,
+                BLOCK_QUERIES=32,
+                BLOCK_KEYS=32,
+                BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
+                BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
+            )
             grad_key = torch.zeros_like(key)
             grad_value = torch.zeros_like(value)
             query_groups = query.shape[2] // key.shape[2]
@@ -298,9 +440,6 @@ if triton is not None:
                             - delta[batch_index, query_head_index].unsqueeze(-1)
                         )
                         grad_scores *= context.scale
-                        grad_query[batch_index, :, query_head_index] = (
-                            grad_scores @ key_float
-                        )
                         grad_key[batch_index, :, key_head_index] += (
                             grad_scores.t() @ query_float
                         )

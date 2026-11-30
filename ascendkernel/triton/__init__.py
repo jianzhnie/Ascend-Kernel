@@ -7,6 +7,34 @@ from ascendkernel.triton.fused_normalization import (
     dropout_add_rms_norm,
     gated_rms_norm,
 )
+from ascendkernel.triton.inference import (
+    apply_repetition_penalty,
+    argmax_sample,
+    multinomial_sample,
+    sample_token,
+    temperature_scale,
+    topk_sample,
+    topp_sample,
+    varlen_attention,
+    varlen_decode,
+    varlen_prefill,
+)
+from ascendkernel.triton.inference_moe import (
+    contiguous_grouped_gemm,
+    masked_grouped_gemm,
+    moe_align_block_size,
+    moe_permute_with_padding,
+    rotary_qk_cache_update,
+)
+from ascendkernel.triton.inference_special import (
+    apply_grammar_bitmask,
+    apply_lora,
+    build_tree_attention_mask,
+    lora_gather,
+    lora_scatter,
+    speculative_verify,
+    tree_attention,
+)
 from ascendkernel.triton.kv_cache import (
     dequantize_paged_kv_cache,
     dsa_decode,
@@ -29,6 +57,7 @@ from ascendkernel.triton.loss import cross_entropy, fused_linear_cross_entropy
 from ascendkernel.triton.matmul import gemm, grouped_gemm
 from ascendkernel.triton.moe import moe_token_permute, moe_token_unpermute
 from ascendkernel.triton.normalization import add_rms_norm, l2_norm, rms_norm
+from ascendkernel.triton.prefix_cache import PrefixCacheEntry, PrefixKVCache
 from ascendkernel.triton.quantization import (
     fp4_gemm,
     fp8_gemm,
@@ -114,4 +143,28 @@ __all__ = [
     "swiglu",
     "write_paged_kv_cache",
     "wy_fast",
+    "apply_grammar_bitmask",
+    "apply_lora",
+    "apply_repetition_penalty",
+    "argmax_sample",
+    "build_tree_attention_mask",
+    "contiguous_grouped_gemm",
+    "lora_gather",
+    "lora_scatter",
+    "masked_grouped_gemm",
+    "moe_align_block_size",
+    "moe_permute_with_padding",
+    "multinomial_sample",
+    "PrefixCacheEntry",
+    "PrefixKVCache",
+    "rotary_qk_cache_update",
+    "sample_token",
+    "speculative_verify",
+    "temperature_scale",
+    "topk_sample",
+    "topp_sample",
+    "tree_attention",
+    "varlen_attention",
+    "varlen_decode",
+    "varlen_prefill",
 ]
