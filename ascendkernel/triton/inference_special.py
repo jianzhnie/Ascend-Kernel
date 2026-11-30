@@ -1,5 +1,7 @@
 """Speculative decoding, grammar masks, and LoRA inference helpers."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.attention import flash_attention
 from ascendkernel.triton.normalization import require_backend
 
@@ -12,7 +14,7 @@ else:
     IMPORT_ERROR = None
 
 
-def build_tree_attention_mask(parent_indices: "torch.Tensor") -> "torch.Tensor":
+def build_tree_attention_mask(parent_indices: torch.Tensor) -> torch.Tensor:
     """Build a node-by-node ancestor mask from parent indices with root -1."""
     require_backend()
     if parent_indices.ndim != 1:
@@ -30,12 +32,12 @@ def build_tree_attention_mask(parent_indices: "torch.Tensor") -> "torch.Tensor":
 
 
 def tree_attention(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    parent_indices: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    parent_indices: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply tree-structured causal attention."""
     require_backend()
     if query.shape[0] != 1:
@@ -45,8 +47,8 @@ def tree_attention(
 
 
 def speculative_verify(
-    draft_tokens: "torch.Tensor", target_tokens: "torch.Tensor"
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    draft_tokens: torch.Tensor, target_tokens: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Accept the longest matching prefix and return the first target correction."""
     require_backend()
     if draft_tokens.shape != target_tokens.shape:
@@ -60,9 +62,7 @@ def speculative_verify(
     return accepted, correction
 
 
-def apply_grammar_bitmask(
-    logits: "torch.Tensor", bitmask: "torch.Tensor"
-) -> "torch.Tensor":
+def apply_grammar_bitmask(logits: torch.Tensor, bitmask: torch.Tensor) -> torch.Tensor:
     """Mask disallowed tokens using a boolean or packed int32 grammar bitmask."""
     require_backend()
     if bitmask.dtype == torch.bool:
@@ -79,16 +79,16 @@ def apply_grammar_bitmask(
 
 
 def lora_gather(
-    hidden_states: "torch.Tensor", token_indices: "torch.Tensor"
-) -> "torch.Tensor":
+    hidden_states: torch.Tensor, token_indices: torch.Tensor
+) -> torch.Tensor:
     """Gather rows selected for a LoRA adapter."""
     require_backend()
     return hidden_states.index_select(0, token_indices)
 
 
 def lora_scatter(
-    lora_output: "torch.Tensor", token_indices: "torch.Tensor", total_tokens: int
-) -> "torch.Tensor":
+    lora_output: torch.Tensor, token_indices: torch.Tensor, total_tokens: int
+) -> torch.Tensor:
     """Scatter-add adapter outputs into a [total_tokens,D] tensor."""
     require_backend()
     output = torch.zeros(
@@ -100,12 +100,12 @@ def lora_scatter(
 
 
 def apply_lora(
-    hidden_states: "torch.Tensor",
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    adapter_indices: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    left: torch.Tensor,
+    right: torch.Tensor,
+    adapter_indices: torch.Tensor,
     scaling: float = 1.0,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply low-rank LoRA updates for each adapter index."""
     require_backend()
     if left.ndim != 3 or right.ndim != 3:
@@ -113,7 +113,10 @@ def apply_lora(
     if left.shape[0] != right.shape[0]:
         raise ValueError("left and right adapter counts must match")
     if adapter_indices.numel() > 0:
-        if int(adapter_indices.min()) < 0 or int(adapter_indices.max()) >= left.shape[0]:
+        if (
+            int(adapter_indices.min()) < 0
+            or int(adapter_indices.max()) >= left.shape[0]
+        ):
             raise ValueError("adapter_indices contains an out-of-range adapter")
     if left.shape[1] != hidden_states.shape[-1] or left.shape[2] != right.shape[1]:
         raise ValueError("LoRA dimensions are incompatible")

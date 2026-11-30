@@ -1,5 +1,7 @@
 """Paged and quantized KV cache with DSA prefill/decode entry points."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.attention import flash_attention
 from ascendkernel.triton.normalization import require_backend
 from ascendkernel.triton.quantization import quantize_int8
@@ -15,13 +17,13 @@ else:
 
 
 def write_paged_kv_cache(
-    key_cache: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    block_table: "torch.Tensor",
-    positions: "torch.Tensor",
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    block_table: torch.Tensor,
+    positions: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Write BSHD tokens into cloned paged caches and return the new caches.
 
     key/value_cache are [B,num_blocks,Hkv,block_size,D]. positions is [B,S].
@@ -57,11 +59,11 @@ def write_paged_kv_cache(
 
 
 def read_paged_kv_cache(
-    key_cache: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    block_table: "torch.Tensor",
-    cache_seqlens: "torch.Tensor",
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_table: torch.Tensor,
+    cache_seqlens: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Read valid logical tokens and return contiguous KV and a validity mask."""
     require_backend()
     if key_cache.shape != value_cache.shape:
@@ -93,14 +95,14 @@ def read_paged_kv_cache(
 
 
 def paged_attention(
-    query: "torch.Tensor",
-    key_cache: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    block_table: "torch.Tensor",
-    cache_seqlens: "torch.Tensor",
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_table: torch.Tensor,
+    cache_seqlens: torch.Tensor,
     scale: float | None = None,
     is_causal: bool = True,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply attention over valid logical pages and preserve GQA/MQA."""
     require_backend()
     key, value, valid_mask = read_paged_kv_cache(
@@ -126,8 +128,8 @@ def paged_attention(
 
 
 def quantize_paged_kv_cache(
-    key_cache: "torch.Tensor", value_cache: "torch.Tensor"
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+    key_cache: torch.Tensor, value_cache: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Quantize paged K/V to INT8 and return per-head scales."""
     require_backend()
     key_quantized, key_scale = quantize_int8(key_cache)
@@ -136,12 +138,12 @@ def quantize_paged_kv_cache(
 
 
 def dequantize_paged_kv_cache(
-    key_cache: "torch.Tensor",
-    key_scale: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    value_scale: "torch.Tensor",
-    output_dtype: "torch.dtype",
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    key_cache: torch.Tensor,
+    key_scale: torch.Tensor,
+    value_cache: torch.Tensor,
+    value_scale: torch.Tensor,
+    output_dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Dequantize paged INT8 K/V to the requested activation dtype."""
     require_backend()
     key = key_cache.to(output_dtype) * key_scale.to(output_dtype).unsqueeze(-1)
@@ -150,26 +152,26 @@ def dequantize_paged_kv_cache(
 
 
 def dsa_prefill(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    indices: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    indices: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Run DSA prefill with arbitrary valid or masked sparse indices."""
     require_backend()
     return sparse_shared_kv_attention(query, key, value, indices, scale=scale)
 
 
 def dsa_decode(
-    query: "torch.Tensor",
-    key_cache: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    block_table: "torch.Tensor",
-    cache_seqlens: "torch.Tensor",
-    indices: "torch.Tensor",
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_table: torch.Tensor,
+    cache_seqlens: torch.Tensor,
+    indices: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Run DSA decode by gathering sparse logical positions from paged KV."""
     require_backend()
     key, value, _ = read_paged_kv_cache(

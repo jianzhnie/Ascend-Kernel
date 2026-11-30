@@ -1,5 +1,7 @@
 """Variable-length attention and sampling for Ascend inference."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.attention import flash_attention
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
 
@@ -13,14 +15,14 @@ else:
 
 
 def varlen_attention(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    cumulative_query_lengths: "torch.Tensor",
-    cumulative_key_lengths: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cumulative_query_lengths: torch.Tensor,
+    cumulative_key_lengths: torch.Tensor,
     scale: float | None = None,
     is_causal: bool = False,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply attention over packed [total_tokens, heads, dimension] sequences.
 
     Cumulative arrays contain batch_size + 1 monotonically increasing offsets.
@@ -64,14 +66,14 @@ def varlen_attention(
 
 
 def varlen_prefill(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    cumulative_query_lengths: "torch.Tensor",
-    cumulative_key_lengths: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cumulative_query_lengths: torch.Tensor,
+    cumulative_key_lengths: torch.Tensor,
     scale: float | None = None,
     is_causal: bool = True,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Run packed varlen prefill."""
     return varlen_attention(
         query,
@@ -85,13 +87,13 @@ def varlen_prefill(
 
 
 def varlen_decode(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    cumulative_query_lengths: "torch.Tensor",
-    cumulative_key_lengths: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cumulative_query_lengths: torch.Tensor,
+    cumulative_key_lengths: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Run packed varlen decode with right-aligned causal masking."""
     return varlen_attention(
         query,
@@ -104,7 +106,7 @@ def varlen_decode(
     )
 
 
-def temperature_scale(logits: "torch.Tensor", temperature: float) -> "torch.Tensor":
+def temperature_scale(logits: torch.Tensor, temperature: float) -> torch.Tensor:
     """Scale logits by a positive temperature."""
     require_backend()
     validate_vector_input(logits)
@@ -114,8 +116,8 @@ def temperature_scale(logits: "torch.Tensor", temperature: float) -> "torch.Tens
 
 
 def apply_repetition_penalty(
-    logits: "torch.Tensor", previous_tokens: "torch.Tensor", penalty: float
-) -> "torch.Tensor":
+    logits: torch.Tensor, previous_tokens: torch.Tensor, penalty: float
+) -> torch.Tensor:
     """Apply a multiplicative penalty to previously generated token logits."""
     require_backend()
     validate_vector_input(logits)
@@ -133,8 +135,8 @@ def apply_repetition_penalty(
 
 
 def topk_sample(
-    logits: "torch.Tensor", topk: int, generator: "torch.Generator | None" = None
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    logits: torch.Tensor, topk: int, generator: torch.Generator | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample one token from a TopK distribution and return value and index."""
     require_backend()
     if topk <= 0 or topk > logits.shape[-1]:
@@ -146,8 +148,8 @@ def topk_sample(
 
 
 def topp_sample(
-    logits: "torch.Tensor", topp: float, generator: "torch.Generator | None" = None
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    logits: torch.Tensor, topp: float, generator: torch.Generator | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample from the smallest set reaching the TopP cumulative probability."""
     require_backend()
     if not 0.0 < topp <= 1.0:
@@ -155,7 +157,7 @@ def topp_sample(
     sorted_logits, sorted_indices = torch.sort(logits, dim=-1, descending=True)
     probabilities = torch.softmax(sorted_logits.float(), dim=-1)
     cumulative = probabilities.cumsum(dim=-1)
-    keep = cumulative <= topp
+    keep = cumulative - probabilities < topp
     keep[..., 0] = True
     filtered_logits = sorted_logits.masked_fill(~keep, float("-inf"))
     filtered_probabilities = torch.softmax(filtered_logits, dim=-1)
@@ -166,15 +168,15 @@ def topp_sample(
     return selected, sampled
 
 
-def argmax_sample(logits: "torch.Tensor") -> "torch.Tensor":
+def argmax_sample(logits: torch.Tensor) -> torch.Tensor:
     """Return the highest-logit token per row."""
     require_backend()
     return logits.argmax(dim=-1)
 
 
 def multinomial_sample(
-    probabilities: "torch.Tensor", generator: "torch.Generator | None" = None
-) -> "torch.Tensor":
+    probabilities: torch.Tensor, generator: torch.Generator | None = None
+) -> torch.Tensor:
     """Sample one token from per-row probabilities."""
     require_backend()
     validate_vector_input(probabilities)
@@ -189,12 +191,12 @@ def multinomial_sample(
 
 
 def sample_token(
-    logits: "torch.Tensor",
+    logits: torch.Tensor,
     temperature: float = 1.0,
     topk: int | None = None,
     topp: float | None = None,
-    generator: "torch.Generator | None" = None,
-) -> "torch.Tensor":
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
     """Apply temperature, optional TopK/TopP, and return sampled token IDs."""
     require_backend()
     scaled = temperature_scale(logits, temperature)

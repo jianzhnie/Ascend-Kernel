@@ -1,5 +1,7 @@
 """Dropout-residual and gated normalization for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import (
     require_backend,
     validate_vector_input,
@@ -95,13 +97,13 @@ if triton is not None:
     class DropoutAddRMSNormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            residual: "torch.Tensor",
-            weight: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            residual: torch.Tensor,
+            weight: torch.Tensor,
             epsilon: float,
             dropout_probability: float,
-        ) -> tuple["torch.Tensor", "torch.Tensor"]:
+        ) -> tuple[torch.Tensor, torch.Tensor]:
             output = torch.empty_like(hidden_states)
             summed = torch.empty_like(hidden_states)
             reciprocal_rms = torch.empty(
@@ -145,10 +147,10 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx",
-            grad_output: "torch.Tensor",
-            grad_residual: "torch.Tensor",
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None, None]:
+            context: torch.autograd.function.FunctionCtx,
+            grad_output: torch.Tensor,
+            grad_residual: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None, None]:
             summed, weight, reciprocal_rms, dropout_mask = context.saved_tensors
             grad_total = torch.empty_like(summed)
             grad_weight = torch.zeros_like(weight, dtype=torch.float32)
@@ -170,12 +172,12 @@ if triton is not None:
     class GatedRMSNormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            gate: "torch.Tensor",
-            weight: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            gate: torch.Tensor,
+            weight: torch.Tensor,
             epsilon: float,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             reciprocal_rms = torch.empty(
                 hidden_states.shape[:-1],
@@ -197,8 +199,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None]:
             hidden_states, gate, weight, reciprocal_rms = context.saved_tensors
             gate_float = gate.float()
             sigmoid = torch.sigmoid(gate_float)
@@ -235,7 +237,7 @@ if triton is not None:
             )
 
 
-def validate_residual(hidden_states: "torch.Tensor", residual: "torch.Tensor") -> None:
+def validate_residual(hidden_states: torch.Tensor, residual: torch.Tensor) -> None:
     validate_vector_input(residual)
     if residual.shape != hidden_states.shape:
         raise ValueError("residual and input must have identical shapes")
@@ -244,12 +246,12 @@ def validate_residual(hidden_states: "torch.Tensor", residual: "torch.Tensor") -
 
 
 def dropout_add_rms_norm(
-    hidden_states: "torch.Tensor",
-    residual: "torch.Tensor",
-    weight: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
     dropout_probability: float = 0.0,
     epsilon: float = 1e-6,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apply dropout before residual addition and RMSNorm with autograd support."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -265,11 +267,11 @@ def dropout_add_rms_norm(
 
 
 def gated_rms_norm(
-    hidden_states: "torch.Tensor",
-    gate: "torch.Tensor",
-    weight: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    gate: torch.Tensor,
+    weight: torch.Tensor,
     epsilon: float = 1e-6,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Return RMSNorm(hidden_states) * silu(gate) with autograd support."""
     require_backend()
     validate_vector_input(hidden_states)

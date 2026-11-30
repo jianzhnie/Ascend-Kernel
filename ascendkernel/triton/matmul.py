@@ -1,5 +1,7 @@
 """Dense and M-axis grouped matrix multiplication for Ascend NPUs."""
 
+from __future__ import annotations
+
 try:
     import torch
     import triton
@@ -23,7 +25,7 @@ def require_backend() -> None:
         ) from IMPORT_ERROR
 
 
-def validate_matmul_inputs(left: "torch.Tensor", right: "torch.Tensor") -> None:
+def validate_matmul_inputs(left: torch.Tensor, right: torch.Tensor) -> None:
     if left.ndim != 2 or right.ndim != 2:
         raise ValueError("left and right must both be 2D tensors")
     if left.shape[1] != right.shape[0]:
@@ -214,7 +216,7 @@ if triton is not None:
         )
 
 
-def gemm_forward(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Return left @ right for contiguous 2D NPU tensors without mutating inputs.
 
     FP16, BF16, and FP32 inputs share one dtype and accumulate in FP32.
@@ -245,10 +247,10 @@ def gemm_forward(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
 
 
 def grouped_gemm_forward(
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    group_row_counts: "torch.Tensor",
-) -> "torch.Tensor":
+    left: torch.Tensor,
+    right: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
     """Multiply packed M-axis groups by per-group weights using FP32 accumulation.
 
     left is [total_rows, K], right is [groups, K, N], and group_row_counts is
@@ -321,17 +323,17 @@ if triton is not None:
     class GEMMFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            left: "torch.Tensor",
-            right: "torch.Tensor",
-        ) -> "torch.Tensor":
+            context: torch.autograd.function.FunctionCtx,
+            left: torch.Tensor,
+            right: torch.Tensor,
+        ) -> torch.Tensor:
             context.save_for_backward(left, right)
             return gemm_forward(left, right)
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor"]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor]:
             left, right = context.saved_tensors
             grad_output = grad_output.contiguous()
             grad_left = gemm_forward(grad_output, right.t().contiguous())
@@ -341,18 +343,18 @@ if triton is not None:
     class GroupedGEMMFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            left: "torch.Tensor",
-            right: "torch.Tensor",
-            group_row_counts: "torch.Tensor",
-        ) -> "torch.Tensor":
+            context: torch.autograd.function.FunctionCtx,
+            left: torch.Tensor,
+            right: torch.Tensor,
+            group_row_counts: torch.Tensor,
+        ) -> torch.Tensor:
             context.save_for_backward(left, right, group_row_counts)
             return grouped_gemm_forward(left, right, group_row_counts)
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, None]:
             left, right, group_row_counts = context.saved_tensors
             grad_output = grad_output.contiguous()
             grad_left = grouped_gemm_forward(
@@ -384,7 +386,7 @@ if triton is not None:
             return grad_left, grad_weight, None
 
 
-def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Return left @ right with FP32 accumulation and autograd support."""
     require_backend()
     validate_matmul_inputs(left, right)
@@ -392,10 +394,10 @@ def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
 
 
 def grouped_gemm(
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    group_row_counts: "torch.Tensor",
-) -> "torch.Tensor":
+    left: torch.Tensor,
+    right: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
     """Multiply packed M-axis groups with per-group autograd support."""
     require_backend()
     if left.ndim != 2 or right.ndim != 3:

@@ -1,5 +1,7 @@
 """MoE inference layouts and fused RoPE cache update."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.kv_cache import write_paged_kv_cache
 from ascendkernel.triton.matmul import grouped_gemm
 from ascendkernel.triton.normalization import require_backend
@@ -15,20 +17,20 @@ else:
 
 
 def contiguous_grouped_gemm(
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    group_row_counts: "torch.Tensor",
-) -> "torch.Tensor":
+    left: torch.Tensor,
+    right: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
     """Run the contiguous M-axis Grouped GEMM contract without padding."""
     require_backend()
     return grouped_gemm(left, right, group_row_counts)
 
 
 def masked_grouped_gemm(
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    group_row_counts: "torch.Tensor",
-) -> "torch.Tensor":
+    left: torch.Tensor,
+    right: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
     """Run padded [G,max_rows,K] Grouped GEMM and zero invalid rows."""
     require_backend()
     if left.ndim != 3 or right.ndim != 3:
@@ -52,8 +54,8 @@ def masked_grouped_gemm(
 
 
 def moe_align_block_size(
-    topk_indices: "torch.Tensor", block_size: int
-) -> tuple["torch.Tensor", "torch.Tensor", int]:
+    topk_indices: torch.Tensor, block_size: int
+) -> tuple[torch.Tensor, torch.Tensor, int]:
     """Align sorted token-expert pairs and return padded indices and expert IDs.
 
     Padding entries use -1. The third result is the padded row count.
@@ -95,33 +97,30 @@ def moe_align_block_size(
 
 
 def moe_permute_with_padding(
-    hidden_states: "torch.Tensor", padded_indices: "torch.Tensor", topk: int
-) -> "torch.Tensor":
+    hidden_states: torch.Tensor, padded_indices: torch.Tensor, topk: int
+) -> torch.Tensor:
     """Gather aligned rows and map -1 padding to zero vectors."""
     require_backend()
     valid_mask = padded_indices >= 0
     safe_indices = padded_indices.clamp(min=0)
     repeated = hidden_states.repeat_interleave(topk, dim=0)
-    gather_weights = torch.nn.functional.one_hot(
-        safe_indices, num_classes=repeated.shape[0]
-    ).to(repeated.dtype)
-    output = gather_weights @ repeated
+    output = repeated.index_select(0, safe_indices)
     return output * valid_mask.unsqueeze(-1).to(output.dtype)
 
 
 def rotary_qk_cache_update(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    cosine: "torch.Tensor",
-    sine: "torch.Tensor",
-    key_cache: "torch.Tensor",
-    value_cache: "torch.Tensor",
-    block_table: "torch.Tensor",
-    positions: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_table: torch.Tensor,
+    positions: torch.Tensor,
     interleaved: bool = False,
     rotary_dimension: int | None = None,
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Apply RoPE to Q/K, update paged KV, and return Q and new caches."""
     require_backend()
     rotated_query, rotated_key = rotary_position_embedding_qk(

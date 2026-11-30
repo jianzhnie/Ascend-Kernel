@@ -1,5 +1,7 @@
 """Lightning indexing and shared-KV sparse attention for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.attention import flash_attention, require_backend
 from ascendkernel.triton.normalization import validate_vector_input
 
@@ -81,11 +83,11 @@ if triton is not None:
 
 
 def lightning_indexer_score(
-    query: "torch.Tensor",
-    pool_keys: "torch.Tensor",
-    weights: "torch.Tensor",
+    query: torch.Tensor,
+    pool_keys: torch.Tensor,
+    weights: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Compute weighted ReLU QK scores without a per-head score tensor."""
     require_backend()
     validate_vector_input(query)
@@ -128,12 +130,12 @@ def lightning_indexer_score(
 
 
 def sparse_shared_kv_attention(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    indices: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    indices: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Gather valid KV indices per query and apply shared-KV attention.
 
     indices is [B,S,P] with values in [0,key_length). Query uses BSHD and may
@@ -194,12 +196,12 @@ def sparse_shared_kv_attention(
 
 
 def sparse_mla(
-    query: "torch.Tensor",
-    latent_key: "torch.Tensor",
-    latent_value: "torch.Tensor",
-    indices: "torch.Tensor",
+    query: torch.Tensor,
+    latent_key: torch.Tensor,
+    latent_value: torch.Tensor,
+    indices: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply sparse attention with one shared latent KV head."""
     require_backend()
     if latent_key.shape[2] != 1 or latent_value.shape[2] != 1:
@@ -209,7 +211,7 @@ def sparse_mla(
     )
 
 
-def build_sparse_indices(scores: "torch.Tensor", topk: int) -> "torch.Tensor":
+def build_sparse_indices(scores: torch.Tensor, topk: int) -> torch.Tensor:
     """Select valid KV indices from [B,S,P] scores using native TopK."""
     require_backend()
     if scores.ndim != 3:

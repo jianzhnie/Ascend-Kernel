@@ -1,5 +1,7 @@
 """GLU activation kernels with autograd support for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
 
 try:
@@ -153,9 +155,9 @@ if triton is not None:
     class SwiGLUFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-        ) -> "torch.Tensor":
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+        ) -> torch.Tensor:
             output_width = hidden_states.shape[-1] // 2
             output = torch.empty(
                 (*hidden_states.shape[:-1], output_width),
@@ -173,8 +175,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor"]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor]:
             (hidden_states,) = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             output_width = hidden_states.shape[-1] // 2
@@ -190,12 +192,12 @@ if triton is not None:
     class ClippedSwiGLUFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
             limit: float,
             alpha: float,
             bias: float,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output_width = hidden_states.shape[-1] // 2
             output = torch.empty(
                 (*hidden_states.shape[:-1], output_width),
@@ -219,8 +221,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", None, None, None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, None, None, None]:
             (hidden_states,) = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             output_width = hidden_states.shape[-1] // 2
@@ -237,13 +239,13 @@ if triton is not None:
             return grad_input, None, None, None
 
 
-def validate_activation_input(hidden_states: "torch.Tensor") -> None:
+def validate_activation_input(hidden_states: torch.Tensor) -> None:
     validate_vector_input(hidden_states)
     if hidden_states.shape[-1] % 2 != 0:
         raise ValueError("the input's last dimension must be even")
 
 
-def swiglu(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def swiglu(hidden_states: torch.Tensor) -> torch.Tensor:
     """Return values * silu(gates) with values before gates on the last axis."""
     require_backend()
     validate_activation_input(hidden_states)
@@ -251,11 +253,11 @@ def swiglu(hidden_states: "torch.Tensor") -> "torch.Tensor":
 
 
 def clipped_swiglu(
-    hidden_states: "torch.Tensor",
+    hidden_states: torch.Tensor,
     limit: float,
     alpha: float = 1.0,
     bias: float = 0.0,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply clipped SwiGLU with values before gates on the last axis.
 
     Gates are clamped above by limit and values are clamped to [-limit, limit].

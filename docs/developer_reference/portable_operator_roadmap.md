@@ -10,17 +10,17 @@
 
 | 维度 | 当前状态 | 仓库依据 |
 | --- | --- | --- |
-| 已公开的 Ascend 算子 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积、稀疏 Attention、线性注意力、专用模型及量化共 53 个接口 | README、ascendkernel/triton/__init__.py |
-| Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积等模块 | ascendkernel/triton/ |
-| TileLang / CATLASS | 目前只有后端包初始化文件，尚未看到可调用的算子实现 | ascendkernel/tilelang/__init__.py、ascendkernel/catlass/__init__.py |
-| 反向传播 | 公开训练接口均支持 autograd；FlashAttention 反向采用按 Head 的 FP32 重算基线 | 各 Triton 实现模块 |
-| 正确性测试 | 99 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度及边界布局 | tests/ |
+| 已公开的 Ascend 接口 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积、推理、稀疏 Attention、线性注意力、专用模型及量化共 77 个公开名称 | README、ascendkernel/triton/__init__.py |
+| Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积和推理等模块 | ascendkernel/triton/ |
+| TileLang / CATLASS | TileLang 提供单行 FP32 RMSNorm，CATLASS 提供 FP32 GEMM 参考 Kernel；当前环境均未编译验证 | ascendkernel/tilelang/、ascendkernel/catlass/ |
+| 反向传播 | 公开训练接口均支持 autograd；FlashAttention dQ 使用 Triton 分块反向，dK/dV 采用按 Head 的 FP32 重算基线 | 各 Triton 实现模块 |
+| 正确性测试 | 107 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度、推理及边界布局 | tests/ |
 | 性能基准 | 提供六个基础接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
-| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，99 项单卡测试通过；双卡 HCCL 测试通过 | tests/、examples/、docs/developer_reference/ |
+| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，107 项单卡测试通过；双卡 HCCL 测试通过 | tests/、examples/、docs/developer_reference/ |
 
-测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 99 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
+测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 107 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
 
-现有测试主要覆盖：矩阵非整块和空分组、GQA/MQA Attention 及 dQ/dK/dV、归一化和 GLU 梯度、RoPE 布局及旋转表梯度、Loss Reduction 和 Ignore Index、MoE 重复路由和概率梯度、Causal Conv1D 前向/反向及 Decode State。尚未覆盖量化、Paged KV Cache、Varlen Attention 和完整模型性能回归。
+现有测试覆盖矩阵非整块和空分组、GQA/MQA Attention 及 dQ/dK/dV、归一化和 GLU 梯度、RoPE 布局及旋转表梯度、Loss Reduction 和 Ignore Index、MoE 重排与推理布局、Causal Conv1D、Packed Varlen、采样、量化、Paged KV Cache、稀疏和线性 Attention。完整模型端到端回归与生产调度仍未覆盖。
 
 README 将 Triton、TileLang、CATLASS 列为项目支持方向，但从当前目录看，只有 Triton 后端包含实际 Kernel。路线图因此把 TileLang/CATLASS 视为待建设后端，而不是已实现能力。项目没有在仓库树中提供可据以确认 NPU 通过状态的 CI 工作流记录。
 
@@ -211,7 +211,7 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 - MoE 覆盖空专家、单专家、变长专家 Token 数、重复路由、权重合并和 Unpermute 顺序。
 - 先完成单卡可复现闭环，再考虑通信与专家并行。
 
-### 阶段三：通用推理路径（P2）
+### 阶段三：通用推理路径（算法基线已实现）
 
 范围：
 
@@ -277,18 +277,15 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 ## 8. 近期建议清单
 
-阶段一和阶段二已完成。下一批实现建议聚焦推理路径：
+阶段一、二已完成，阶段三和阶段四的算法基线已落地并通过当前环境的单卡测试。下一批工作聚焦生产性能与完整模型集成：
 
-1. Varlen Prefill/Decode Attention。
-2. Paged KV Cache 读写和 Block Table 索引。
-3. TopK/TopP 和 Sampler。
-4. Q/K RoPE 与 KV Cache Update 融合。
-5. Contiguous/Masked Grouped GEMM。
-6. MoE Align Block Size。
-7. Speculative Decode Verify 和 Tree Attention。
-8. Grammar Bitmask。
-
-完成上述算子后，再推进量化、稀疏 Attention、线性注意力和多卡通信。
+1. FlashAttention dK/dV 的设备端分块反向，以及 dQ/dK/dV 的分块调优和显存优化。
+2. Varlen Attention 的融合 Kernel，补齐非连续布局、异常长度和生产调度的边界验证。
+3. Paged Attention 的 Page 调度、Prefix Cache 共享、显存池和量化稀疏 Cache。
+4. DeepSeek 完整 DSA 元数据流水线、FlashMLA 生产级 Prefill/Decode 和稀疏变长索引生命周期。
+5. GDN/KDA 的 FLA 风格 Chunk 融合前后向，以及 GLA、Retention、RWKV 的模型级优化。
+6. 原生 FP8/FP4 Cube 路径、DeepEP Dispatch/Combine 和 TileLang/CATLASS 编译验证。
+7. 将已实现接口接入明确的训练和推理模型，执行端到端数值与性能回归。
 
 ## 9. 与当前仓库实现对齐的决策规则
 

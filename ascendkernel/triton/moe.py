@@ -1,5 +1,7 @@
 """Token routing and weighted combination for local MoE layers."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import require_backend
 
 try:
@@ -12,7 +14,7 @@ else:
 
 
 def validate_routing_inputs(
-    hidden_states: "torch.Tensor", topk_indices: "torch.Tensor", num_experts: int
+    hidden_states: torch.Tensor, topk_indices: torch.Tensor, num_experts: int
 ) -> None:
     if hidden_states.ndim != 2 or topk_indices.ndim != 2:
         raise ValueError("hidden_states and topk_indices must be 2D")
@@ -33,10 +35,10 @@ def validate_routing_inputs(
 
 
 def moe_token_permute(
-    hidden_states: "torch.Tensor",
-    topk_indices: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    topk_indices: torch.Tensor,
     num_experts: int,
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Sort token-expert pairs by expert and return states, indices, and counts.
 
     The gather and its scatter-add backward use native NPU tensor operations.
@@ -51,11 +53,11 @@ def moe_token_permute(
 
 
 def moe_token_unpermute(
-    permuted_states: "torch.Tensor",
-    sorted_indices: "torch.Tensor",
+    permuted_states: torch.Tensor,
+    sorted_indices: torch.Tensor,
     topk: int,
-    topk_weights: "torch.Tensor | None" = None,
-) -> "torch.Tensor":
+    topk_weights: torch.Tensor | None = None,
+) -> torch.Tensor:
     """Restore token order and optionally combine expert outputs by TopK weights."""
     require_backend()
     if permuted_states.ndim != 2 or sorted_indices.ndim != 1:

@@ -1,6 +1,6 @@
 # LLM 核心算子与参考实现
 
-本仓库在 `ascendkernel/triton/` 提供矩阵计算、Attention、归一化、GLU 激活、RoPE、Loss、MoE 和 Causal Conv1D 的 Ascend 实现，公开训练接口均支持自动微分。实现以 Triton-Ascend 为主，MoE 使用 NPU 原生 Gather，FlashAttention 反向采用按 Head 的 FP32 重算基线。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
+本仓库在 `ascendkernel/triton/` 提供矩阵计算、Attention、归一化、GLU 激活、RoPE、Loss、MoE 和 Causal Conv1D 的 Ascend 实现，公开训练接口均支持自动微分。实现以 Triton-Ascend 为主，MoE 使用 NPU 原生 Gather，FlashAttention dQ 采用 Triton 分块反向，dK/dV 采用按 Head 的 FP32 重算基线。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
 
 ## 本仓库接口
 
@@ -28,7 +28,7 @@
 | Causal Conv1D | `causal_conv1d(hidden_states, weight, bias, residual, activate)` | BTD 深度因果卷积，支持输入、权重、Bias 和 Residual 梯度 |
 | Conv1D Update | `causal_conv1d_update(hidden_states, conv_state, weight, bias, activate)` | BDT 单步 Decode，返回输出和新状态 |
 
-上述接口均要求输入位于同一 Ascend NPU，数据类型为 FP16、BF16 或 FP32，主要张量连续；输出为新分配张量，不修改输入。当前不包含量化、变长序列、Paged KV Cache 或自动调优。
+上述接口均要求输入位于同一 Ascend NPU，数据类型为 FP16、BF16 或 FP32，主要张量连续；输出为新分配张量，不修改输入。另已提供量化、Packed Varlen、Paged KV Cache 和推理辅助接口，但其融合程度与性能边界不同，详见交付记录。当前未提供自动调优。
 
 ## 昇腾官方资料
 

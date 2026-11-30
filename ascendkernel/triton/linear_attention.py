@@ -1,6 +1,9 @@
 """Chunk components and recurrent linear-attention baselines."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
+from ascendkernel.triton.specialized import chunk_gated_delta_rule
 
 try:
     import torch
@@ -11,9 +14,7 @@ else:
     IMPORT_ERROR = None
 
 
-def chunk_scaled_dot_kkt(
-    key: "torch.Tensor", scale: float | None = None
-) -> "torch.Tensor":
+def chunk_scaled_dot_kkt(key: torch.Tensor, scale: float | None = None) -> torch.Tensor:
     """Compute causal K K^T blocks for [B,T,H,K] inputs."""
     require_backend()
     validate_vector_input(key)
@@ -27,11 +28,11 @@ def chunk_scaled_dot_kkt(
 
 
 def wy_fast(
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    beta: "torch.Tensor",
-    decay: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+    key: torch.Tensor,
+    value: torch.Tensor,
+    beta: torch.Tensor,
+    decay: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Build a compact WY representation with lower-triangular coefficients."""
     require_backend()
     validate_vector_input(key)
@@ -54,12 +55,12 @@ def wy_fast(
 
 
 def chunk_delta_h(
-    key: "torch.Tensor",
-    weights: "torch.Tensor",
-    updated_values: "torch.Tensor",
-    decay: "torch.Tensor",
-    initial_state: "torch.Tensor | None" = None,
-) -> "torch.Tensor":
+    key: torch.Tensor,
+    weights: torch.Tensor,
+    updated_values: torch.Tensor,
+    decay: torch.Tensor,
+    initial_state: torch.Tensor | None = None,
+) -> torch.Tensor:
     """Evaluate recurrent chunk states from WY terms."""
     require_backend()
     if key.shape != weights.shape or key.shape != updated_values.shape:
@@ -88,12 +89,12 @@ def chunk_delta_h(
 
 
 def chunk_o(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    updated_values: "torch.Tensor",
-    states: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    updated_values: torch.Tensor,
+    states: torch.Tensor,
     scale: float | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Combine recurrent states and causal local value updates."""
     require_backend()
     if query.shape != key.shape or query.shape != updated_values.shape:
@@ -116,42 +117,40 @@ def chunk_o(
 
 
 def gla_recurrence(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    decay: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
     scale: float | None = None,
-    initial_state: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    initial_state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate gated linear attention with unit update strength."""
     require_backend()
     beta = torch.ones_like(decay)
-    from ascendkernel.triton.specialized import chunk_gated_delta_rule
-
     return chunk_gated_delta_rule(query, key, value, decay, beta, scale, initial_state)
 
 
 def retention_recurrence(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    decay: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
     scale: float | None = None,
-    initial_state: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    initial_state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate retention with per-head scalar decay."""
     require_backend()
     return gla_recurrence(query, key, value, decay, scale, initial_state)
 
 
 def rwkv_time_mix(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    decay: "torch.Tensor",
-    bonus: "torch.Tensor",
-    initial_state: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
+    bonus: torch.Tensor,
+    initial_state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate a compact RWKV time-mix recurrence with a bonus term."""
     require_backend()
     validate_vector_input(query)

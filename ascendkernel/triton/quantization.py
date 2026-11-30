@@ -1,5 +1,7 @@
 """Quantized matrix multiplication and attention for Ascend NPUs."""
 
+from __future__ import annotations
+
 from typing import Literal
 
 from ascendkernel.triton.attention import flash_attention
@@ -18,8 +20,8 @@ else:
 
 
 def quantize_int8(
-    hidden_states: "torch.Tensor",
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    hidden_states: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize each row to signed int8 with an FP32 scale."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -31,12 +33,12 @@ def quantize_int8(
 
 
 def int8_gemm(
-    left: "torch.Tensor",
-    right: "torch.Tensor",
-    right_scale: "torch.Tensor",
-    left_scale: "torch.Tensor | None" = None,
-    output_dtype: "torch.dtype | None" = None,
-) -> "torch.Tensor":
+    left: torch.Tensor,
+    right: torch.Tensor,
+    right_scale: torch.Tensor,
+    left_scale: torch.Tensor | None = None,
+    output_dtype: torch.dtype | None = None,
+) -> torch.Tensor:
     """Run native INT8 matrix multiplication with per-channel scales."""
     require_backend()
     if left.dtype != torch.int8 or right.dtype != torch.int8:
@@ -58,15 +60,15 @@ def int8_gemm(
 
 
 def dequantize_fp8(
-    quantized: "torch.Tensor", scale: "torch.Tensor", output_dtype: "torch.dtype"
-) -> "torch.Tensor":
+    quantized: torch.Tensor, scale: torch.Tensor, output_dtype: torch.dtype
+) -> torch.Tensor:
     """Convert FP8 E4M3 values to a floating-point activation dtype."""
     return quantized.to(output_dtype) * scale.to(output_dtype).unsqueeze(-1)
 
 
 def quantize_fp8(
-    hidden_states: "torch.Tensor",
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    hidden_states: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize each row to FP8 E4M3 with an FP32 scale."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -80,7 +82,7 @@ def quantize_fp8(
     return quantized, scale
 
 
-def fp8_gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+def fp8_gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Evaluate an FP8 quantize-dequantize GEMM reference with autograd support."""
     require_backend()
     left_quantized, left_scale = quantize_fp8(left)
@@ -91,8 +93,8 @@ def fp8_gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
 
 
 def quantize_fp4(
-    hidden_states: "torch.Tensor",
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    hidden_states: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize each row to signed four-bit integers with an FP32 scale."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -103,7 +105,7 @@ def quantize_fp4(
     return quantized, scale
 
 
-def fp4_gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+def fp4_gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Evaluate an FP4 quantize-dequantize GEMM reference with autograd support."""
     require_backend()
     left_quantized, left_scale = quantize_fp4(left)
@@ -118,13 +120,13 @@ def fp4_gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
 
 
 def quantized_flash_attention(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
     precision: Literal["int8", "fp8", "fp4"] = "fp8",
     scale: float | None = None,
     is_causal: bool = False,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Evaluate attention after quantize-dequantize conversion of Q/K/V."""
     require_backend()
     if precision == "int8":

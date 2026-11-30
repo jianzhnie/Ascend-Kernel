@@ -38,9 +38,15 @@
 - [FSDPTurbo Causal Conv1D](https://gitcode.com/Ascend/FSDPTurbo/blob/main/fsdp_turbo/ops/triton/causal_conv1d_kernel.py)
 - [Triton Fused Attention](https://github.com/triton-lang/triton/blob/main/python/tutorials/06-fused-attention.py)
 
-MoE Gather 使用 NPU 原生 `index_select`；FlashAttention 反向使用按 Batch/Head 的 FP32 重算。二者属于已验证的算法基线，不代表已完成设备端融合优化。
+MoE Gather 使用 NPU 原生 `index_select`。FlashAttention 的 dQ 已改为 Triton 分块反向，dK/dV 仍使用按 Batch/Head 的 FP32 重算；后者属于已验证的算法基线，不代表已完成全量设备端融合优化。
 
-### 2.3 阶段四：专用模型与系统能力
+### 2.3 通用推理路径
+
+已实现 Packed Varlen Prefill/Decode、Temperature、TopK/TopP、Multinomial、Argmax、Repetition Penalty、Contiguous/Masked Grouped GEMM、MoE Align Block Size、Q/K RoPE+KV Cache Update、Tree Attention、Speculative Verify、Grammar Bitmask 和 LoRA Gather/Scatter，并提供显式 Prefix Cache。
+
+这些接口已在目标环境通过数值测试。Varlen 和 Prefix Cache 按序列组合现有 Attention 与 Cache，RoPE Cache Update 是公共算子的组合封装，均不是单 Kernel 融合实现；Prefix Cache 也不包含生产推理框架的显存池、调度和跨请求共享。
+
+### 2.4 阶段四：专用模型与系统能力
 
 | 类别 | 已实现接口 | 状态 |
 | --- | --- | --- |
@@ -82,9 +88,7 @@ MoE Gather 使用 NPU 原生 `index_select`；FlashAttention 反向使用按 Bat
 
 | 范围 | 结果 |
 | --- | --- |
-| 阶段一、二回归 | 84 项通过 |
-| 阶段四单卡测试 | 10 项通过 |
-| 单卡合计 | **99 项通过** |
+| 全量单卡测试 | **107 项通过** |
 | HCCL | 2 个 Rank 的 AllReduce、AllGather、ReduceScatter、AllToAll 全部通过 |
 | 示例 | 基础、阶段一、阶段二、阶段四示例可执行；分布式示例可执行 |
 
@@ -106,7 +110,7 @@ torchrun --standalone --nnodes=1 --nproc-per-node=2 examples/hccl_collectives.py
 | --- | --- | --- |
 | 来源可追溯 | 路线图和本文包含上游文件链接；实现时仍需在 PR 中固定 Commit | 部分完成 |
 | 接口可审查 | 公共函数明确 Shape、Dtype、Layout、设备和原位约束 | 已完成当前接口 |
-| 正确性可复现 | 独立 PyTorch 参考、94 项单卡测试、双卡测试和示例命令 | 已完成当前范围 |
+| 正确性可复现 | 独立 PyTorch 参考、107 项单卡测试、双卡测试和示例命令 | 已完成当前范围 |
 | 性能可比较 | 六个基础算子提供带预热、同步和中位数统计的基准脚本 | 阶段四性能尚未验收 |
 | 集成可使用 | 统一公开导入、四个单卡示例和一个分布式示例 | 已完成 |
 | 状态不夸大 | FP8/FP4、TileLang、CATLASS、Chunk 融合分别标明参考或未验证 | 已完成 |
@@ -118,7 +122,7 @@ torchrun --standalone --nnodes=1 --nproc-per-node=2 examples/hccl_collectives.py
 2. **量化**：当前 FP8/FP4 为浮点参考语义，不是 DeepGEMM 级别的低精度 Cube 计算；INT8 路径已使用原生量化矩阵乘。
 3. **稀疏 Attention**：已支持无效索引、Paged/INT8 Cache 和 DSA 基础调度，但尚未实现 DeepSeek 完整 DSA 元数据流水线、量化稀疏 Cache 或生产级调度优化。
 4. **GDN/KDA**：直接循环和组件用于验证数学定义，未实现 FLA 的 Chunk 融合反向或上下文并行。
-5. **后端**：TileLang 和 CATLASS 当前未安装，相关代码未编译、未运行，不计入 94 项通过结果。
+5. **后端**：TileLang 和 CATLASS 当前未安装，相关代码未编译、未运行，不计入 107 项通过结果。
 6. **多卡**：当前验证为 HCCL 原生集合通信，不是 DeepEP-Ascend 的 UBMEM/URMA 实现，也未覆盖多节点和大规模 MoE。
 7. **模型回归**：尚未把专用算子接入完整 DeepSeek、GDN 或 KDA 模型，不能由单算子通过推导端到端模型可用。
 8. **交付元数据**：后续 PR 应补充固定上游 Commit、许可证复核、代表性 Shape 的性能数据、显存峰值和波动统计。

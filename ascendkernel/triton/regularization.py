@@ -1,5 +1,7 @@
 """Layer normalization and softmax with autograd for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import (
     require_backend,
     validate_vector_input,
@@ -140,12 +142,12 @@ if triton is not None:
     class LayerNormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            weight: "torch.Tensor",
-            bias: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            weight: torch.Tensor,
+            bias: torch.Tensor,
             epsilon: float,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             row_shape = hidden_states.shape[:-1]
             mean = torch.empty(
@@ -168,8 +170,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None]:
             hidden_states, weight, mean, reciprocal_std = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             grad_weight = torch.zeros_like(weight, dtype=torch.float32)
@@ -198,9 +200,9 @@ if triton is not None:
     class SoftmaxFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-        ) -> "torch.Tensor":
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             softmax_kernel[(hidden_states.numel() // hidden_states.shape[-1],)](
                 hidden_states,
@@ -213,8 +215,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor"]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor]:
             (output,) = context.saved_tensors
             grad_input = torch.empty_like(output)
             softmax_backward_kernel[(output.numel() // output.shape[-1],)](
@@ -228,11 +230,11 @@ if triton is not None:
 
 
 def layer_norm(
-    hidden_states: "torch.Tensor",
-    weight: "torch.Tensor",
-    bias: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor,
     epsilon: float = 1e-5,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply LayerNorm with FP32 statistics and autograd support."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -243,7 +245,7 @@ def layer_norm(
     return LayerNormFunction.apply(hidden_states, weight, bias, epsilon)
 
 
-def softmax(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def softmax(hidden_states: torch.Tensor) -> torch.Tensor:
     """Apply softmax along the last dimension with autograd support."""
     require_backend()
     validate_vector_input(hidden_states)

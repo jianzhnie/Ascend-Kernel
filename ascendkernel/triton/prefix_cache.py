@@ -1,5 +1,7 @@
 """Prefix KV cache with explicit ownership and no global mutable state."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from ascendkernel.triton.normalization import require_backend
@@ -15,8 +17,8 @@ else:
 
 @dataclass
 class PrefixCacheEntry:
-    key: "torch.Tensor"
-    value: "torch.Tensor"
+    key: torch.Tensor
+    value: torch.Tensor
     token_count: int
 
 
@@ -29,8 +31,8 @@ class PrefixKVCache:
     def append(
         self,
         sequence_id: int,
-        key: "torch.Tensor",
-        value: "torch.Tensor",
+        key: torch.Tensor,
+        value: torch.Tensor,
     ) -> PrefixCacheEntry:
         """Append BSHD tokens and return the updated cache entry."""
         require_backend()

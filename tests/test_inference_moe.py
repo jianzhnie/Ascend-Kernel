@@ -51,14 +51,7 @@ def test_grouped_gemm_layouts() -> None:
     assert_close(actual[1, 3:], torch.zeros_like(actual[1, 3:]))
     contiguous_counts = torch.tensor([4, 4], device="npu", dtype=torch.int64)
     contiguous = contiguous_grouped_gemm(left.reshape(8, 8), right, contiguous_counts)
-    expected_contiguous = torch.cat(
-        (
-            expected_first,
-            expected_first.new_zeros((2, 6)),
-            expected_second,
-            expected_second.new_zeros((1, 6)),
-        )
-    )
+    expected_contiguous = torch.cat((left[0] @ right[0], left[1] @ right[1]))
     assert_close(contiguous, expected_contiguous)
 
 

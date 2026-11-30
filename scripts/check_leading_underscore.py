@@ -190,7 +190,7 @@ class LeadingUnderscoreVisitor(ast.NodeVisitor):
     def statement_has_noqa(self, node: ast.AST) -> bool:
         current: ast.AST | None = node
         while current is not None and not isinstance(
-            current, (ast.stmt, ast.excepthandler)
+            current, ast.stmt | ast.excepthandler
         ):
             current = getattr(current, "parent", None)
         if current is None:
@@ -231,7 +231,7 @@ def noqa_definition_names(
     names: set[str] = set()
     relative = repo_relative(path)
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         if (relative, node.name) in ALLOWED_DEFS or has_noqa(
             source_lines[node.lineno - 1]
@@ -363,17 +363,17 @@ def bound_names(tree: ast.AST) -> set[str]:
     """Every name the file binds in any scope: locals, parameters, imports."""
     names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
             names.add(node.id)
         elif isinstance(node, ast.arg):
             names.add(node.arg)
         elif isinstance(node, ast.alias):
             names.add(node.asname or node.name.split(".")[0])
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             names.add(node.name)
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+        elif isinstance(node, ast.Global | ast.Nonlocal):
             names.update(node.names)
-        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
             if node.name:
                 names.add(node.name)
             else:

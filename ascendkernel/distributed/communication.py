@@ -1,5 +1,7 @@
 """HCCL collective communication for distributed Ascend training and inference."""
 
+from __future__ import annotations
+
 import os
 
 import torch
@@ -21,7 +23,7 @@ def destroy_process_group() -> None:
         distributed.destroy_process_group()
 
 
-def all_reduce(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def all_reduce(hidden_states: torch.Tensor) -> torch.Tensor:
     """Sum a tensor across all ranks and return a new tensor."""
     if not distributed.is_initialized():
         raise RuntimeError("process group is not initialized")
@@ -30,7 +32,7 @@ def all_reduce(hidden_states: "torch.Tensor") -> "torch.Tensor":
     return output
 
 
-def all_gather(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def all_gather(hidden_states: torch.Tensor) -> torch.Tensor:
     """Gather equal-shaped tensors and stack them along a new rank dimension."""
     if not distributed.is_initialized():
         raise RuntimeError("process group is not initialized")
@@ -40,7 +42,7 @@ def all_gather(hidden_states: "torch.Tensor") -> "torch.Tensor":
     return torch.stack(outputs, dim=0)
 
 
-def reduce_scatter(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def reduce_scatter(hidden_states: torch.Tensor) -> torch.Tensor:
     """Reduce equally sharded inputs and keep the local rank's shard."""
     if not distributed.is_initialized():
         raise RuntimeError("process group is not initialized")
@@ -56,7 +58,7 @@ def reduce_scatter(hidden_states: "torch.Tensor") -> "torch.Tensor":
     return output
 
 
-def all_to_all(hidden_states: "torch.Tensor") -> "torch.Tensor":
+def all_to_all(hidden_states: torch.Tensor) -> torch.Tensor:
     """Exchange equal-sized tensor shards with every rank."""
     if not distributed.is_initialized():
         raise RuntimeError("process group is not initialized")

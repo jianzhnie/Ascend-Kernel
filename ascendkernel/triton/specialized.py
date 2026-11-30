@@ -1,5 +1,7 @@
 """Model-specific training operators with autograd support."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
 
 try:
@@ -12,8 +14,8 @@ else:
 
 
 def chunk_local_cumsum(
-    hidden_states: "torch.Tensor", chunk_size: int = 64
-) -> "torch.Tensor":
+    hidden_states: torch.Tensor, chunk_size: int = 64
+) -> torch.Tensor:
     """Compute cumulative sums inside fixed-length chunks."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -29,8 +31,8 @@ def chunk_local_cumsum(
 
 
 def solve_tril(
-    coefficients: "torch.Tensor", right_hand_side: "torch.Tensor"
-) -> "torch.Tensor":
+    coefficients: torch.Tensor, right_hand_side: torch.Tensor
+) -> torch.Tensor:
     """Solve lower-triangular systems with native NPU linear algebra."""
     require_backend()
     if coefficients.shape[-1] != coefficients.shape[-2]:
@@ -41,14 +43,14 @@ def solve_tril(
 
 
 def chunk_gated_delta_rule(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    decay: "torch.Tensor",
-    beta: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
+    beta: torch.Tensor,
     scale: float | None = None,
-    initial_state: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    initial_state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate the GDN recurrence directly with FP32 state updates.
 
     query and key are [B,T,H,K], value/decay/beta are [B,T,HV,(V)].
@@ -125,14 +127,14 @@ def chunk_gated_delta_rule(
 
 
 def kda_recurrence(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
-    decay: "torch.Tensor",
-    beta: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
+    beta: torch.Tensor,
     scale: float | None = None,
-    initial_state: "torch.Tensor | None" = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+    initial_state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate KDA with per-key-channel decay [B,T,HV,K]."""
     require_backend()
     if decay.ndim != 4 or decay.shape[:2] != query.shape[:2]:
@@ -143,8 +145,8 @@ def kda_recurrence(
 
 
 def sinkhorn(
-    logits: "torch.Tensor", iterations: int = 20, epsilon: float = 1e-6
-) -> "torch.Tensor":
+    logits: torch.Tensor, iterations: int = 20, epsilon: float = 1e-6
+) -> torch.Tensor:
     """Normalize a matrix with alternating row/column log-space iterations."""
     require_backend()
     validate_vector_input(logits)
@@ -166,16 +168,16 @@ def sinkhorn(
 
 
 def mhc_pre_sinkhorn_premix(
-    hidden_states: "torch.Tensor",
-    phi: "torch.Tensor",
-    alpha: "torch.Tensor",
-    bias: "torch.Tensor",
-    premix: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    phi: torch.Tensor,
+    alpha: torch.Tensor,
+    bias: torch.Tensor,
+    premix: torch.Tensor,
     hc_mult: int = 4,
     iterations: int = 20,
     hc_epsilon: float = 1e-6,
     norm_epsilon: float = 1e-6,
-) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Compute mHC coefficients and collapse the current stream with premix."""
     require_backend()
     if hc_mult <= 0:
@@ -211,11 +213,11 @@ def mhc_pre_sinkhorn_premix(
 
 
 def mhc_post(
-    hidden_states: "torch.Tensor",
-    residual: "torch.Tensor",
-    post: "torch.Tensor",
-    combine: "torch.Tensor",
-) -> "torch.Tensor":
+    hidden_states: torch.Tensor,
+    residual: torch.Tensor,
+    post: torch.Tensor,
+    combine: torch.Tensor,
+) -> torch.Tensor:
     """Apply mHC output and residual mixtures with FP32 coefficients."""
     require_backend()
     mixed = (combine.float().unsqueeze(-1) * residual.float().unsqueeze(-2)).sum(-3)
@@ -224,13 +226,13 @@ def mhc_post(
 
 
 def engram_gate(
-    hidden_states: "torch.Tensor",
-    kv: "torch.Tensor",
-    weight_xk_fused: "torch.Tensor",
-    weight_value: "torch.Tensor | None" = None,
+    hidden_states: torch.Tensor,
+    kv: torch.Tensor,
+    weight_xk_fused: torch.Tensor,
+    weight_value: torch.Tensor | None = None,
     epsilon: float = 1e-6,
     clamp_value: float = 1e-6,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply RMS-normalized signed-root Engram gating."""
     require_backend()
     validate_vector_input(hidden_states)

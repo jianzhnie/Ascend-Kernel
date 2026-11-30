@@ -1,5 +1,7 @@
 """Rotary position embedding with autograd support for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.attention import require_backend, validate_attention_tensor
 
 try:
@@ -184,13 +186,13 @@ if triton is not None:
     class RotaryPositionEmbeddingFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            cosine: "torch.Tensor",
-            sine: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            cosine: torch.Tensor,
+            sine: torch.Tensor,
             interleaved: bool,
             rotary_dimension: int,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             rotary_position_embedding_kernel[
                 (hidden_states.numel() // hidden_states.shape[-1],)
@@ -216,8 +218,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None, None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None, None]:
             hidden_states, cosine, sine = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             grad_cosine = torch.zeros_like(cosine, dtype=torch.float32)
@@ -268,12 +270,12 @@ if triton is not None:
 
 
 def rotary_position_embedding(
-    hidden_states: "torch.Tensor",
-    cosine: "torch.Tensor",
-    sine: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
     interleaved: bool = False,
     rotary_dimension: int | None = None,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply RoPE to [B, S, H, D], optionally rotating only a leading subspace.
 
     cosine and sine are [S, rotary_dimension] tables. Half-split tables repeat
@@ -305,13 +307,13 @@ def rotary_position_embedding(
 
 
 def rotary_position_embedding_qk(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    cosine: "torch.Tensor",
-    sine: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
     interleaved: bool = False,
     rotary_dimension: int | None = None,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apply one RoPE table to query and key and preserve autograd for both."""
     require_backend()
     if query.shape[:2] != key.shape[:2] or query.shape[-1] != key.shape[-1]:

@@ -1,5 +1,7 @@
 """Causal depthwise convolution and decode state update for Ascend NPUs."""
 
+from __future__ import annotations
+
 from ascendkernel.triton.normalization import require_backend
 
 try:
@@ -211,13 +213,13 @@ if triton is not None:
     class CausalConv1DFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            weight: "torch.Tensor",
-            bias: "torch.Tensor | None",
-            residual: "torch.Tensor | None",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            weight: torch.Tensor,
+            bias: torch.Tensor | None,
+            residual: torch.Tensor | None,
             activate: bool,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             activation_input = torch.empty_like(hidden_states) if activate else output
             causal_conv1d_kernel[(hidden_states.numel() // hidden_states.shape[-1],)](
@@ -243,12 +245,12 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
         ) -> tuple[
-            "torch.Tensor",
-            "torch.Tensor",
-            "torch.Tensor | None",
-            "torch.Tensor | None",
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor | None,
+            torch.Tensor | None,
             None,
         ]:
             hidden_states, weight, bias, residual, output = context.saved_tensors
@@ -289,12 +291,12 @@ if triton is not None:
 
 
 def causal_conv1d(
-    hidden_states: "torch.Tensor",
-    weight: "torch.Tensor",
-    bias: "torch.Tensor | None" = None,
-    residual: "torch.Tensor | None" = None,
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None = None,
+    residual: torch.Tensor | None = None,
     activate: bool = True,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Apply [B,T,D] depthwise causal convolution with [W,D] weights."""
     require_backend()
     if hidden_states.ndim != 3 or weight.ndim != 2:
@@ -323,12 +325,12 @@ def causal_conv1d(
 
 
 def causal_conv1d_update(
-    hidden_states: "torch.Tensor",
-    conv_state: "torch.Tensor",
-    weight: "torch.Tensor",
-    bias: "torch.Tensor | None" = None,
+    hidden_states: torch.Tensor,
+    conv_state: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None = None,
     activate: bool = True,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apply one [B,D,1] decode step and return a new [B,D,W-1] state."""
     require_backend()
     if hidden_states.ndim != 3 or hidden_states.shape[-1] != 1:

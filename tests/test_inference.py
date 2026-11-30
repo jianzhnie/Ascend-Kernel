@@ -47,22 +47,23 @@ def test_varlen_attention_matches_individual_sequences() -> None:
     actual = varlen_attention(
         query, key, value, cumulative_query, cumulative_key, is_causal=True
     )
-    from ascendkernel.triton import flash_attention
-
-    expected_first = flash_attention(
-        query[:2].unsqueeze(0),
-        key[:4].unsqueeze(0),
-        value[:4].unsqueeze(0),
-        is_causal=True,
-    )[0]
-    expected_second = flash_attention(
-        query[2:].unsqueeze(0),
-        key[4:].unsqueeze(0),
-        value[4:].unsqueeze(0),
-        is_causal=True,
-    )[0]
-    assert_close(actual[:2], expected_first)
-    assert_close(actual[2:], expected_second)
+    expected = []
+    for query_part, key_part, value_part in (
+        (query[:2], key[:4], value[:4]),
+        (query[2:], key[4:], value[4:]),
+    ):
+        query_float = query_part.float().permute(1, 0, 2)
+        key_float = key_part.float().permute(1, 0, 2)
+        value_float = value_part.float().permute(1, 0, 2)
+        scores = query_float @ key_float.transpose(-1, -2) * query.shape[-1] ** -0.5
+        query_positions = torch.arange(query_part.shape[0], device="npu")[:, None]
+        key_positions = torch.arange(key_part.shape[0], device="npu")[None, :]
+        causal_mask = key_positions <= (
+            query_positions + key_part.shape[0] - query_part.shape[0]
+        )
+        scores = scores.masked_fill(~causal_mask, float("-inf"))
+        expected.append((torch.softmax(scores, -1) @ value_float).permute(1, 0, 2))
+    assert_close(actual, torch.cat(expected))
 
 
 def test_sampling_processors() -> None:
@@ -76,7 +77,15 @@ def test_sampling_processors() -> None:
     token, _ = topk_sample(logits, 2, generator)
     assert token.item() in (0, 1, 2)
     generator = torch.Generator(device="npu").manual_seed(7)
-    token, _ = topp_sample(logits, 0.7, generator)
-    assert token.item() in (0, 1, 2)
+    token, _ = topp_sample(logits, 0.6, generator)
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True)
+    probabilities = torch.softmax(sorted_logits, dim=-1)
+    keep = probabilities.cumsum(-1) - probabilities < 0.6
+    keep[..., 0] = True
+    filtered = torch.softmax(sorted_logits.masked_fill(~keep, float("-inf")), -1)
+    reference_generator = torch.Generator(device="npu").manual_seed(7)
+    sampled = torch.multinomial(filtered, 1, generator=reference_generator)
+    expected_token = sorted_indices.gather(-1, sampled).item()
+    assert token.item() == expected_token
     probabilities = torch.tensor([[0.0, 1.0, 0.0, 0.0]], device="npu")
     assert multinomial_sample(probabilities).item() == 1

@@ -1,5 +1,7 @@
 """Cross entropy and vocabulary-tiled fused linear cross entropy."""
 
+from __future__ import annotations
+
 from typing import Literal
 
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
@@ -81,12 +83,12 @@ if triton is not None:
     class CrossEntropyFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            logits: "torch.Tensor",
-            labels: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            logits: torch.Tensor,
+            labels: torch.Tensor,
             ignore_index: int,
             reduction: str,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             losses = torch.empty(
                 labels.shape, dtype=torch.float32, device=logits.device
             )
@@ -112,8 +114,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", None, None, None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, None, None, None]:
             logits, labels = context.saved_tensors
             grad_logits = torch.empty_like(logits)
             output_scale = (
@@ -134,14 +136,14 @@ if triton is not None:
     class FusedLinearCrossEntropyFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            weight: "torch.Tensor",
-            labels: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            weight: torch.Tensor,
+            labels: torch.Tensor,
             vocabulary_tile_size: int,
             ignore_index: int,
             reduction: str,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             row_count = labels.numel()
             vocabulary_size = weight.shape[0]
             running_maximum = torch.full(
@@ -194,8 +196,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", None, None, None, None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, None, None, None, None]:
             hidden_states, weight, labels, log_sum_exp = context.saved_tensors
             vocabulary_size = weight.shape[0]
             output_scale = (
@@ -244,7 +246,7 @@ if triton is not None:
             )
 
 
-def validate_labels(logits: "torch.Tensor", labels: "torch.Tensor") -> None:
+def validate_labels(logits: torch.Tensor, labels: torch.Tensor) -> None:
     if labels.shape != logits.shape[:-1]:
         raise ValueError("labels must match the logits' leading dimensions")
     if labels.dtype != torch.int64 or labels.device != logits.device:
@@ -254,11 +256,11 @@ def validate_labels(logits: "torch.Tensor", labels: "torch.Tensor") -> None:
 
 
 def cross_entropy(
-    logits: "torch.Tensor",
-    labels: "torch.Tensor",
+    logits: torch.Tensor,
+    labels: torch.Tensor,
     ignore_index: int = -100,
     reduction: Literal["none", "mean", "sum"] = "mean",
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Compute cross entropy over the last dimension with autograd support."""
     require_backend()
     validate_vector_input(logits)
@@ -271,13 +273,13 @@ def cross_entropy(
 
 
 def fused_linear_cross_entropy(
-    hidden_states: "torch.Tensor",
-    weight: "torch.Tensor",
-    labels: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    labels: torch.Tensor,
     vocabulary_tile_size: int = 4096,
     ignore_index: int = -100,
     reduction: Literal["none", "mean", "sum"] = "mean",
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Compute linear projection and cross entropy without full-vocabulary logits."""
     require_backend()
     validate_vector_input(hidden_states)

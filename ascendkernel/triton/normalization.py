@@ -1,5 +1,7 @@
 """Normalization kernels with autograd support for Ascend NPUs."""
 
+from __future__ import annotations
+
 try:
     import torch
     import triton
@@ -23,7 +25,7 @@ def require_backend() -> None:
         ) from IMPORT_ERROR
 
 
-def validate_vector_input(hidden_states: "torch.Tensor") -> None:
+def validate_vector_input(hidden_states: torch.Tensor) -> None:
     if hidden_states.ndim < 1 or hidden_states.numel() == 0:
         raise ValueError("input must have at least one non-empty dimension")
     if str(hidden_states.dtype).split(".")[-1] not in SUPPORTED_DTYPES:
@@ -34,7 +36,7 @@ def validate_vector_input(hidden_states: "torch.Tensor") -> None:
         raise ValueError("input must be contiguous")
 
 
-def validate_weight(weight: "torch.Tensor", hidden_states: "torch.Tensor") -> None:
+def validate_weight(weight: torch.Tensor, hidden_states: torch.Tensor) -> None:
     if weight.ndim != 1 or weight.shape[0] != hidden_states.shape[-1]:
         raise ValueError("weight must be 1D and match the input's last dimension")
     if weight.dtype != hidden_states.dtype:
@@ -206,11 +208,11 @@ if triton is not None:
     class RMSNormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            weight: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            weight: torch.Tensor,
             epsilon: float,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             reciprocal_rms = torch.empty(
                 hidden_states.shape[:-1],
@@ -231,8 +233,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, None]:
             hidden_states, weight, reciprocal_rms = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             grad_weight = torch.zeros_like(weight, dtype=torch.float32)
@@ -255,12 +257,12 @@ if triton is not None:
     class AddRMSNormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
-            residual: "torch.Tensor",
-            weight: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
+            residual: torch.Tensor,
+            weight: torch.Tensor,
             epsilon: float,
-        ) -> tuple["torch.Tensor", "torch.Tensor"]:
+        ) -> tuple[torch.Tensor, torch.Tensor]:
             output = torch.empty_like(hidden_states)
             summed = torch.empty_like(hidden_states)
             reciprocal_rms = torch.empty(
@@ -284,10 +286,10 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx",
-            grad_output: "torch.Tensor",
-            grad_residual: "torch.Tensor",
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx,
+            grad_output: torch.Tensor,
+            grad_residual: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None]:
             summed, weight, reciprocal_rms = context.saved_tensors
             grad_input = torch.empty_like(summed)
             grad_weight = torch.zeros_like(weight, dtype=torch.float32)
@@ -309,10 +311,10 @@ if triton is not None:
     class L2NormFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            hidden_states: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            hidden_states: torch.Tensor,
             epsilon: float,
-        ) -> "torch.Tensor":
+        ) -> torch.Tensor:
             output = torch.empty_like(hidden_states)
             reciprocal_norm = torch.empty(
                 hidden_states.shape[:-1],
@@ -332,8 +334,8 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, None]:
             output, reciprocal_norm = context.saved_tensors
             grad_input = torch.empty_like(output)
             l2_norm_backward_kernel[(output.numel() // output.shape[-1],)](
@@ -348,10 +350,10 @@ if triton is not None:
 
 
 def rms_norm(
-    hidden_states: "torch.Tensor",
-    weight: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
     epsilon: float = 1e-6,
-) -> "torch.Tensor":
+) -> torch.Tensor:
     """Normalize the last dimension in FP32 with autograd support."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -362,11 +364,11 @@ def rms_norm(
 
 
 def add_rms_norm(
-    hidden_states: "torch.Tensor",
-    residual: "torch.Tensor",
-    weight: "torch.Tensor",
+    hidden_states: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
     epsilon: float = 1e-6,
-) -> tuple["torch.Tensor", "torch.Tensor"]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Return RMSNorm(hidden_states + residual) and the new residual."""
     require_backend()
     validate_vector_input(hidden_states)
@@ -381,7 +383,7 @@ def add_rms_norm(
     return AddRMSNormFunction.apply(hidden_states, residual, weight, epsilon)
 
 
-def l2_norm(hidden_states: "torch.Tensor", epsilon: float = 1e-6) -> "torch.Tensor":
+def l2_norm(hidden_states: torch.Tensor, epsilon: float = 1e-6) -> torch.Tensor:
     """Normalize each row by its L2 norm with autograd support."""
     require_backend()
     validate_vector_input(hidden_states)

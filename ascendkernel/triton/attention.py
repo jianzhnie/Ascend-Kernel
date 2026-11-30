@@ -1,5 +1,7 @@
 """Online-softmax attention and rotary position embedding for Ascend NPUs."""
 
+from __future__ import annotations
+
 try:
     import torch
     import triton
@@ -23,7 +25,7 @@ def require_backend() -> None:
         ) from IMPORT_ERROR
 
 
-def validate_attention_tensor(tensor: "torch.Tensor", name: str) -> None:
+def validate_attention_tensor(tensor: torch.Tensor, name: str) -> None:
     if tensor.ndim != 4:
         raise ValueError(f"{name} must be a 4D BSHD tensor")
     if str(tensor.dtype).split(".")[-1] not in SUPPORTED_DTYPES:
@@ -105,7 +107,7 @@ if triton is not None:
                     + batch_index * query_length * key_length
                     + query_indices[:, None] * key_length
                     + key_indices[None, :]
-                )
+                ).to(tl.int1)
             if IS_CAUSAL:
                 diagonal_offset = key_length - query_length
                 score_mask = score_mask & (
@@ -150,13 +152,13 @@ if triton is not None:
 
 
 def flash_attention_forward(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
     scale: float | None = None,
     is_causal: bool = False,
-    attention_mask: "torch.Tensor | None" = None,
-) -> "torch.Tensor":
+    attention_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
     """Compute BSHD attention with online FP32 softmax and GQA/MQA support.
 
     query is [B, Sq, Hq, D], key is [B, Sk, Hkv, D], and value is
@@ -237,7 +239,6 @@ if triton is not None:
         delta_pointer,
         grad_query_pointer,
         attention_mask_pointer,
-        HAS_ATTENTION_MASK: tl.constexpr,
         query_length: tl.constexpr,
         key_length: tl.constexpr,
         head_dimension: tl.constexpr,
@@ -245,6 +246,7 @@ if triton is not None:
         query_heads: tl.constexpr,
         key_value_heads: tl.constexpr,
         scale: tl.constexpr,
+        HAS_ATTENTION_MASK: tl.constexpr,
         IS_CAUSAL: tl.constexpr,
         BLOCK_QUERIES: tl.constexpr,
         BLOCK_KEYS: tl.constexpr,
@@ -260,10 +262,15 @@ if triton is not None:
         head_indices = tl.arange(0, BLOCK_HEAD)
         value_indices = tl.arange(0, BLOCK_VALUE)
         query_mask = query_indices < query_length
-        query_base = query_pointer + batch_head_index * query_length * head_dimension
-        grad_output_base = (
-            grad_output_pointer + batch_head_index * query_length * value_dimension
+        query_base = (
+            query_pointer + batch_index * query_length * query_heads * head_dimension
         )
+        query_base += query_head_index * head_dimension
+        grad_output_base = (
+            grad_output_pointer
+            + batch_index * query_length * query_heads * value_dimension
+        )
+        grad_output_base += query_head_index * value_dimension
         query = tl.load(
             query_base
             + query_indices[:, None] * query_heads * head_dimension
@@ -315,7 +322,7 @@ if triton is not None:
                     + batch_index * query_length * key_length
                     + query_indices[:, None] * key_length
                     + key_indices[None, :]
-                )
+                ).to(tl.int1)
             if IS_CAUSAL:
                 score_mask &= key_indices[None, :] <= (
                     query_indices[:, None] + key_length - query_length
@@ -335,7 +342,8 @@ if triton is not None:
             grad_query = tl.dot(grad_scores.to(key.dtype), key, grad_query)
         tl.store(
             grad_query_pointer
-            + batch_head_index * query_length * head_dimension
+            + batch_index * query_length * query_heads * head_dimension
+            + query_head_index * head_dimension
             + query_indices[:, None] * query_heads * head_dimension
             + head_indices,
             grad_query,
@@ -345,14 +353,14 @@ if triton is not None:
     class FlashAttentionFunction(torch.autograd.Function):
         @staticmethod
         def forward(
-            context: "torch.autograd.function.FunctionCtx",
-            query: "torch.Tensor",
-            key: "torch.Tensor",
-            value: "torch.Tensor",
+            context: torch.autograd.function.FunctionCtx,
+            query: torch.Tensor,
+            key: torch.Tensor,
+            value: torch.Tensor,
             scale: float | None,
             is_causal: bool,
-            attention_mask: "torch.Tensor | None",
-        ) -> "torch.Tensor":
+            attention_mask: torch.Tensor | None,
+        ) -> torch.Tensor:
             output, log_sum_exp = flash_attention_forward(
                 query, key, value, scale, is_causal, attention_mask
             )
@@ -364,11 +372,16 @@ if triton is not None:
 
         @staticmethod
         def backward(
-            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None, None, None]:
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None, None, None]:
             query, key, value, output, log_sum_exp = context.saved_tensors
             grad_output = grad_output.contiguous()
-            delta = (grad_output.float() * output.float()).sum(-1).permute(0, 2, 1)
+            delta = (
+                (grad_output.float() * output.float())
+                .sum(-1)
+                .permute(0, 2, 1)
+                .contiguous()
+            )
             grad_query = torch.empty_like(query)
             attention_query_backward_kernel[
                 (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
@@ -447,13 +460,13 @@ if triton is not None:
 
 
 def flash_attention(
-    query: "torch.Tensor",
-    key: "torch.Tensor",
-    value: "torch.Tensor",
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
     scale: float | None = None,
     is_causal: bool = False,
-    attention_mask: "torch.Tensor | None" = None,
-) -> "torch.Tensor":
+    attention_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
     """Compute BSHD attention with online FP32 softmax and autograd support."""
     require_backend()
     validate_attention_tensor(query, "query")

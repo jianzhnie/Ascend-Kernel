@@ -1,5 +1,7 @@
 """TileLang normalization kernels for Ascend NPUs."""
 
+from __future__ import annotations
+
 try:
     import tilelang
     import tilelang.language as T
@@ -41,8 +43,8 @@ if tilelang is not None:
 
 
 def rms_norm(
-    hidden_states: "torch.Tensor", weight: "torch.Tensor", epsilon: float = 1e-6
-) -> "torch.Tensor":
+    hidden_states: torch.Tensor, weight: torch.Tensor, epsilon: float = 1e-6
+) -> torch.Tensor:
     """Apply one-row FP32 RMSNorm using the TileLang backend."""
     if IMPORT_ERROR is not None:
         raise RuntimeError("TileLang is required for this backend") from IMPORT_ERROR
