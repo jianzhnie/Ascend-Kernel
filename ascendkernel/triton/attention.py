@@ -132,54 +132,6 @@ if triton is not None:
             & (value_indices[None, :] < value_dimension),
         )
 
-    @triton.jit
-    def rotary_position_embedding_kernel(
-        input_pointer,
-        cosine_pointer,
-        sine_pointer,
-        output_pointer,
-        sequence_length: tl.constexpr,
-        heads: tl.constexpr,
-        head_dimension: tl.constexpr,
-        IS_INTERLEAVED: tl.constexpr,
-        BLOCK_HALF_DIMENSION: tl.constexpr,
-    ):
-        row_index = tl.program_id(0)
-        sequence_index = (row_index // heads) % sequence_length
-        half_dimension: tl.constexpr = head_dimension // 2
-        pair_indices = tl.arange(0, BLOCK_HALF_DIMENSION)
-        pair_mask = pair_indices < half_dimension
-        if IS_INTERLEAVED:
-            input_pair_offsets = pair_indices * 2
-            second_offsets = row_index * head_dimension + input_pair_offsets + 1
-        else:
-            input_pair_offsets = pair_indices
-            second_offsets = row_index * head_dimension + pair_indices + half_dimension
-        first_offsets = row_index * head_dimension + input_pair_offsets
-        table_offsets = sequence_index * head_dimension + input_pair_offsets
-        first = tl.load(input_pointer + first_offsets, mask=pair_mask, other=0.0).to(
-            tl.float32
-        )
-        second = tl.load(input_pointer + second_offsets, mask=pair_mask, other=0.0).to(
-            tl.float32
-        )
-        cosine = tl.load(cosine_pointer + table_offsets, mask=pair_mask, other=0.0).to(
-            tl.float32
-        )
-        sine = tl.load(sine_pointer + table_offsets, mask=pair_mask, other=0.0).to(
-            tl.float32
-        )
-        tl.store(
-            output_pointer + first_offsets,
-            first * cosine - second * sine,
-            mask=pair_mask,
-        )
-        tl.store(
-            output_pointer + second_offsets,
-            second * cosine + first * sine,
-            mask=pair_mask,
-        )
-
 
 def flash_attention(
     query: "torch.Tensor",
@@ -237,49 +189,5 @@ def flash_attention(
         BLOCK_KEYS=32,
         BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
         BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
-    )
-    return output
-
-
-def rotary_position_embedding(
-    hidden_states: "torch.Tensor",
-    cosine: "torch.Tensor",
-    sine: "torch.Tensor",
-    interleaved: bool = False,
-) -> "torch.Tensor":
-    """Apply half-split or interleaved RoPE to contiguous [B, S, H, D] tensors.
-
-    cosine and sine are [S, D] tables. Half-split tables repeat their first
-    half; interleaved tables repeat every value in adjacent pairs. D must be
-    even. Inputs retain their values and dtype.
-    """
-    require_backend()
-    validate_attention_tensor(hidden_states, "hidden_states")
-    head_dimension = hidden_states.shape[-1]
-    if min(hidden_states.shape) == 0:
-        raise ValueError(
-            "batch, sequence, head, and feature dimensions must be non-empty"
-        )
-    if head_dimension % 2 != 0:
-        raise ValueError("head dimension must be positive and even")
-    expected_shape = (hidden_states.shape[1], head_dimension)
-    if cosine.shape != expected_shape or sine.shape != expected_shape:
-        raise ValueError("cosine and sine must both have shape [S, D]")
-    for table in (cosine, sine):
-        if table.dtype != hidden_states.dtype or table.device != hidden_states.device:
-            raise ValueError("rotation tables must match the input dtype and NPU")
-        if not table.is_contiguous():
-            raise ValueError("rotation tables must be contiguous")
-    output = torch.empty_like(hidden_states)
-    rotary_position_embedding_kernel[(hidden_states.numel() // head_dimension,)](
-        hidden_states,
-        cosine,
-        sine,
-        output,
-        hidden_states.shape[1],
-        hidden_states.shape[2],
-        head_dimension,
-        IS_INTERLEAVED=interleaved,
-        BLOCK_HALF_DIMENSION=triton.next_power_of_2(head_dimension // 2),
     )
     return output

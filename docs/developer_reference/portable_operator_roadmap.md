@@ -10,17 +10,17 @@
 
 | 维度 | 当前状态 | 仓库依据 |
 | --- | --- | --- |
-| 已公开的 Triton 算子 | GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU、RoPE 六个前向接口 | README、ascendkernel/triton/__init__.py |
-| Triton 实现文件 | 矩阵计算、Attention/RoPE、归一化/激活三个模块 | ascendkernel/triton/matmul.py、attention.py、normalization.py |
+| 已公开的 Triton 算子 | GEMM、Grouped GEMM、FlashAttention、RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU、RoPE、Q/K RoPE 十个接口 | README、ascendkernel/triton/__init__.py |
+| Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE 五个模块 | ascendkernel/triton/ |
 | TileLang / CATLASS | 目前只有后端包初始化文件，尚未看到可调用的算子实现 | ascendkernel/tilelang/__init__.py、ascendkernel/catlass/__init__.py |
-| 反向传播 | 当前六个公开接口没有仓库自定义的 backward/autograd 实现 | 三个 Triton 实现模块及公开接口 |
-| 正确性测试 | 8 个测试函数，按参数展开为 26 个测试用例；覆盖 FP16、BF16、FP32 及若干边界布局 | tests/test_triton_kernels.py |
-| 性能基准 | 提供上述六个接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
-| 设备验证记录 | 仓库测试代码声明了 NPU 测试，但未随代码保存可审计的设备、CANN、Triton-Ascend 版本及测试运行报告 | tests/、benchmarks/、docs/developer_reference/ |
+| 反向传播 | RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU 和 RoPE 支持 autograd；GEMM、Grouped GEMM、FlashAttention 仍为前向接口 | normalization.py、activation.py、rope.py |
+| 正确性测试 | 48 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度及边界布局 | tests/test_triton_kernels.py、tests/test_triton_training.py |
+| 性能基准 | 提供六个基础接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
+| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，48 项测试通过；两个示例完成前向和反向调用 | tests/、examples/、docs/developer_reference/ |
 
-测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。因此，**26 是测试代码定义的参数组合数量，不代表本次文档修改时已在某个设备上全部运行通过**。仓库中也没有足够的运行记录来独立确认 Ascend 型号、CANN 版本或某一软件栈的通过状态。
+测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 48 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
 
-现有测试主要覆盖：GEMM 非整块矩阵；Grouped GEMM 空分组；RMSNorm、SwiGLU；GQA 因果/非因果 Attention、单 Token MQA Decode；两种 RoPE 布局；以及 GEMM 对非连续输入的拒绝。当前没有梯度测试，也没有对所有 API 的错误输入、非连续布局和性能回归建立完整矩阵。
+现有测试主要覆盖：GEMM 非整块矩阵；Grouped GEMM 空分组；GQA 因果/非因果 Attention、单 Token MQA Decode；归一化和 GLU 的前向与梯度；两种 RoPE 布局、Partial/QK RoPE 及旋转表梯度；以及 GEMM 对非连续输入的拒绝。GEMM、Grouped GEMM、FlashAttention 的反向仍未实现，也没有对所有 API 的错误输入和性能回归建立完整矩阵。
 
 README 将 Triton、TileLang、CATLASS 列为项目支持方向，但从当前目录看，只有 Triton 后端包含实际 Kernel。路线图因此把 TileLang/CATLASS 视为待建设后端，而不是已实现能力。项目没有在仓库树中提供可据以确认 NPU 通过状态的 CI 工作流记录。
 
@@ -178,14 +178,14 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 建议按“已有接口闭环 → 通用训练 → 推理基础 → 模型专用与系统优化”推进。每阶段先建立稳定的接口和参考测试，再开展性能调优。
 
-### 阶段一：补齐现有 Kernel 的训练能力（P0）
+### 阶段一：补齐归一化、GLU 和 RoPE 的训练能力（已实现）
 
 范围：
 
-1. 为 RMSNorm、SwiGLU、RoPE 定义并实现 backward/autograd；明确梯度输入、输出和保存的中间量。
-2. 评估 GEMM、Grouped GEMM 的 autograd 包装及梯度计算，验证分组边界、空分组和权重梯度归约。
-3. 为 FlashAttention 设计 backward：明确保存 LogSumExp 或其他必要中间量的策略，分别验证 dQ、dK、dV。
-4. 建立统一梯度测试：与独立 PyTorch FP32 参考对比，并在可行时使用 gradcheck 或有限差分辅助检查。
+1. 实现 L2Norm、RMSNorm 和 Add+RMSNorm 的前向与反向，覆盖输入、权重和 Residual 梯度。
+2. 实现 SwiGLU 和 Clipped SwiGLU 的前向与反向，明确截断边界及 alpha、bias 参数语义。
+3. 实现 RoPE 输入及旋转表梯度，支持 half-split、interleaved、Partial RoPE 和 Q/K 联合调用。
+4. 建立统一 autograd 包装和独立 PyTorch FP32 梯度参考，并在 Ascend910 环境执行前向和反向测试。
 
 验收标准：
 
@@ -198,10 +198,11 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 范围：
 
-1. Add+RMSNorm、Dropout+Add+RMSNorm、Gated RMSNorm 和 L2Norm。
+1. Dropout+Add+RMSNorm、Gated RMSNorm、LayerNorm 和 Softmax。
 2. Cross Entropy 前向/反向，再根据显存收益和接口需求选定 FLCE 或 CCE 主路径。
 3. Token Permute/Unpermute，与现有 Grouped GEMM 串联形成单卡 MoE 前向。
 4. 按目标模型需求增加 Causal Conv1D 前向和必要的状态更新。
+5. 为 GEMM、Grouped GEMM 和 FlashAttention 增加 autograd，分别验证矩阵梯度和 dQ/dK/dV。
 
 验收标准：
 
@@ -276,15 +277,18 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 ## 8. 近期建议清单
 
-第一批工作应聚焦当前已有 API 的训练闭环，避免同时新增大量不相关算子：
+阶段一已完成。下一批实现建议固定为以下八项，避免同时引入过多模型专用依赖：
 
-1. RMSNorm backward 与梯度测试。
-2. SwiGLU backward 与梯度测试。
-3. RoPE backward，覆盖 half-split 和 interleaved。
-4. GEMM / Grouped GEMM 的 autograd 包装与梯度验证。
-5. 设计 FlashAttention backward 的保存策略和独立参考；实现可拆为单独批次。
+1. Cross Entropy 前向/反向。
+2. Fused Linear Cross Entropy 或 Chunk/Cut Cross Entropy。
+3. LayerNorm 和 Softmax。
+4. Gated RMSNorm。
+5. MoE Token Permute/Unpermute。
+6. Causal Conv1D 前向和 Decode State 更新。
+7. FlashAttention Backward。
+8. Varlen FlashAttention。
 
-以上完成并稳定后，再开始 Add+RMSNorm、Cross Entropy/FLCE 和 Token Permute/Unpermute。L2Norm、Clipped SwiGLU 等属于新增能力，应排在补齐现有公开 API 之后，除非有明确的目标模型需求。
+完成上述算子后，再分别推进本地 MoE、推理 KV Cache 和稀疏 Attention 三条路径。
 
 ## 9. 与当前仓库实现对齐的决策规则
 

@@ -1,6 +1,6 @@
 # LLM 核心算子与参考实现
 
-本仓库在 `ascendkernel/triton/` 提供 GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU 和 half-split/interleaved RoPE 的 Triton-Ascend 前向实现。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
+本仓库在 `ascendkernel/triton/` 提供 GEMM、Grouped GEMM、FlashAttention、归一化、GLU 激活和 RoPE 的 Triton-Ascend 实现。RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU 和 RoPE 支持自动微分；其他算子当前为前向实现。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
 
 ## 本仓库接口
 
@@ -9,11 +9,15 @@
 | GEMM | `ascendkernel.triton.gemm(left, right)` | 连续 `[M,K] @ [K,N]`，FP32 累加 |
 | Grouped GEMM | `grouped_gemm(left, right, group_row_counts)` | 打包 `[sum(M),K]`、`[G,K,N]` 和 int64 每组行数，支持空分组 |
 | FlashAttention | `flash_attention(query, key, value, scale, is_causal)` | BSHD，FP32 在线 Softmax，支持 MHA/GQA/MQA、独立 V 维度和右对齐 Decode 因果掩码 |
-| RMSNorm | `rms_norm(hidden_states, weight, epsilon)` | 对最后一维归一化，FP32 中间计算 |
-| SwiGLU | `swiglu(hidden_states)` | 最后一维依次存放 value、gate，计算 `value * silu(gate)` |
-| RoPE | `rotary_position_embedding(hidden_states, cosine, sine, interleaved)` | BSHD 和 `[S,D]` 旋转表，half-split 或 interleaved，D 为偶数 |
+| RMSNorm | `rms_norm(hidden_states, weight, epsilon)` | 对最后一维归一化，FP32 中间计算，支持输入和权重梯度 |
+| Add+RMSNorm | `add_rms_norm(hidden_states, residual, weight, epsilon)` | 返回归一化结果和新 Residual，支持双输出梯度 |
+| L2Norm | `l2_norm(hidden_states, epsilon)` | 按最后一维 L2 范数归一化，支持反向 |
+| SwiGLU | `swiglu(hidden_states)` | 最后一维依次存放 value、gate，计算 `value * silu(gate)`，支持反向 |
+| Clipped SwiGLU | `clipped_swiglu(hidden_states, limit, alpha, bias)` | Gate 上界截断、Value 双侧截断，支持反向 |
+| RoPE | `rotary_position_embedding(hidden_states, cosine, sine, interleaved, rotary_dimension)` | BSHD 和 `[S, rotary_dimension]` 旋转表，支持 half-split、interleaved、Partial RoPE 和反向 |
+| Q/K RoPE | `rotary_position_embedding_qk(query, key, cosine, sine, interleaved, rotary_dimension)` | 对 Q/K 应用同一旋转表，保留两者梯度 |
 
-上述接口均要求输入位于同一 Ascend NPU，数据类型为 FP16、BF16 或 FP32，主要张量连续；输出为新分配张量，不修改输入。当前仅实现前向，不包含反向传播、量化、变长序列、Paged KV Cache 或自动调优。
+上述接口均要求输入位于同一 Ascend NPU，数据类型为 FP16、BF16 或 FP32，主要张量连续；输出为新分配张量，不修改输入。当前不包含量化、变长序列、Paged KV Cache 或自动调优。
 
 ## 昇腾官方资料
 
@@ -43,8 +47,9 @@ NPU 测试使用独立的 PyTorch FP32 参考计算，覆盖 FP16/BF16/FP32、�
 
 ```bash
 export CC="$PWD/scripts/triton_cxx20_compiler.sh"
-pytest tests/test_triton_kernels.py -m npu
+pytest tests/test_triton_kernels.py tests/test_triton_training.py -m npu
 python examples/basic_kernels.py
+python examples/training_kernels.py
 ```
 
 基准脚本通过公共包装函数测量，先预热，再在每次计时后同步 NPU，报告中位耗时：
