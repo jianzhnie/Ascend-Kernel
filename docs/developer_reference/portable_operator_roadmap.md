@@ -128,12 +128,12 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
 | Token Permute/Unpermute | [MindSpeed Permute](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/npu_moe_token_permute.py)、[Unpermute](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/npu_moe_token_unpermute.py) | 与现有 Grouped GEMM 组成完整本地 MoE 路径，包含概率加权和重复 Token | P1 |
-| Router TopK 与概率计算 | [TileKernels](https://github.com/deepseek-ai/TileKernels)、[DeepSelect](https://github.com/deepseek-ai/DeepSelect) | 支持 Expert 选择和 Sampling；先复用接口及参考，不直接引入 Ascend 950 专用代码 | P2 |
+| Router TopK 与概率计算 | [TileKernels](https://github.com/deepseek-ai/TileKernels)、[DeepSelect](https://github.com/deepseek-ai/DeepSelect) | 支持 Expert 选择和 Sampling；先复用接口及参考，具体设备实现须确认芯片与工具链约束 | P2 |
 | MoE Align Block Size | [vLLM Ascend Fused MoE](https://github.com/vllm-project/vllm-ascend/tree/main/vllm_ascend/ops/fused_moe) | 将变长专家输入对齐到 GEMM Block，减少无效计算 | P2 |
 | Contiguous/Masked Grouped GEMM | [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM)、[DeepGEMM-Ascend](https://github.com/deepseek-ai/DeepGEMM-Ascend) | 分别面向 Prefill 和 CUDA Graph Decode，补现有 Packed M 轴布局 | P2 |
 | Grouped GEMM+SwiGLU+Quant | [MindSpeed](https://gitcode.com/Ascend/MindSpeed/tree/master/mindspeed/ops)、[TileKernels](https://github.com/deepseek-ai/TileKernels) | 减少专家中间结果读写，依赖量化 Scale 布局 | P3 |
 | FP8/FP4 GEMM | [DeepGEMM-Ascend](https://github.com/deepseek-ai/DeepGEMM-Ascend) | 先核对芯片和 CANN，再决定复用 CATLASS 或接入库 | P3 |
-| Dispatch/Combine | [DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 面向专家并行，依赖 Ascend 950、UBMEM/URMA 和多卡拓扑 | P4 |
+| Dispatch/Combine | [DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 面向专家并行；目标芯片、互联协议、HCCL/CANN 和多卡拓扑必须按上游版本逐项确认 | P4 |
 
 本地 MoE 的最小闭环为：Router → Permute → Grouped GEMM → SwiGLU → Grouped GEMM → Unpermute。先完成该闭环，再考虑跨卡 Dispatch/Combine。
 
@@ -141,7 +141,7 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
-| FlashAttention Backward | [Triton Tutorial](https://github.com/triton-lang/triton/blob/main/python/tutorials/06-fused-attention.py)、[FlagGems](https://github.com/flagos-ai/FlagGems/tree/master/src/flag_gems/ops) | 训练必需，需保存 LogSumExp，并分别计算 dQ/dK/dV | P2 |
+| FlashAttention Backward | [Triton Tutorial](https://github.com/triton-lang/triton/blob/main/python/tutorials/06-fused-attention.py)、[FlagGems](https://github.com/flagos-ai/FlagGems/tree/master/src/flag_gems/ops) | 补齐已有 Attention 的训练能力；需设计 LogSumExp/中间量保存策略并分别验证 dQ/dK/dV | P0 |
 | Varlen Prefill/Decode | [vLLM Ascend](https://github.com/vllm-project/vllm-ascend/tree/main/vllm_ascend/ops)、[SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu) | 支持 Packed Sequence 和实际长度，避免 Padding 计算 | P2 |
 | Paged KV Cache Read/Write | [SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu/tree/main/csrc)、[vLLM Ascend](https://github.com/vllm-project/vllm-ascend) | 支持 Block Table、Cache 更新和批量位置索引 | P2 |
 | KV Cache Quant/Dequant | [SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu)、[vLLM Ascend](https://github.com/vllm-project/vllm-ascend) | 降低长上下文显存占用，需明确 Scale 和 Page 布局 | P3 |
@@ -362,24 +362,3 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 - **状态不夸大**：没有在目标设备上运行的测试标记为未验证；静态检查通过不等于 Kernel 正确或性能达标。
 
 PR 描述至少包含：改动范围、上游来源与许可证、接口变化、运行过的命令、测试设备和软件版本、未覆盖的情形及已知限制。
-
-## 13. 推荐的近期执行顺序（可交付切片）
-
-为把第 8 节候选清单转化为可审查的开发任务，建议按依赖关系拆分为以下小批次：
-
-| 批次 | 交付内容 | 依赖/退出条件 |
-| --- | --- | --- |
-| A. 训练基础补齐 | RMSNorm backward、SwiGLU backward、RoPE backward | 前向接口稳定；FP32 参考与梯度测试可复用 |
-| B. 融合归一化 | Add+RMSNorm、L2Norm | 明确 residual 输出和原位语义；独立与融合路径结果一致 |
-| C. 激活与位置变体 | Clipped SwiGLU、Partial RoPE | 属性/布局契约固定；覆盖非整块和部分旋转维度 |
-| D. Loss 主路径 | Cross Entropy → FLCE/CCE 选型 | 明确 ignore_index、loss reduction、梯度缩放；避免重复维护 |
-| E. 本地 MoE 数据路径 | Token Permute/Unpermute | 与 Grouped GEMM 串联通过；空专家及重复 Token 测试通过 |
-
-每个批次的完成定义（Definition of Done）：
-
-- 公开 API、输入约束和不支持情形有文档说明；
-- 单测、梯度测试和最小集成测试通过；
-- 新增代码遵循仓库编码规范，格式/静态检查通过；
-- 至少一组目标 NPU benchmark 有可复现记录，未测试的环境明确标注；
-- PR 描述说明上游来源、许可证、接口变化、验证命令和已知限制。
-
