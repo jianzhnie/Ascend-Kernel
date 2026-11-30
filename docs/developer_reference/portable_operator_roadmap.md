@@ -10,17 +10,17 @@
 
 | 维度 | 当前状态 | 仓库依据 |
 | --- | --- | --- |
-| 已公开的 Triton 算子 | GEMM、Grouped GEMM、FlashAttention、RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU、RoPE、Q/K RoPE 十个接口 | README、ascendkernel/triton/__init__.py |
-| Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE 五个模块 | ascendkernel/triton/ |
+| 已公开的 Ascend 算子 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积、稀疏 Attention、线性注意力、专用模型及量化共 53 个接口 | README、ascendkernel/triton/__init__.py |
+| Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积等模块 | ascendkernel/triton/ |
 | TileLang / CATLASS | 目前只有后端包初始化文件，尚未看到可调用的算子实现 | ascendkernel/tilelang/__init__.py、ascendkernel/catlass/__init__.py |
-| 反向传播 | RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU 和 RoPE 支持 autograd；GEMM、Grouped GEMM、FlashAttention 仍为前向接口 | normalization.py、activation.py、rope.py |
-| 正确性测试 | 48 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度及边界布局 | tests/test_triton_kernels.py、tests/test_triton_training.py |
+| 反向传播 | 公开训练接口均支持 autograd；FlashAttention 反向采用按 Head 的 FP32 重算基线 | 各 Triton 实现模块 |
+| 正确性测试 | 99 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度及边界布局 | tests/ |
 | 性能基准 | 提供六个基础接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
-| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，48 项测试通过；两个示例完成前向和反向调用 | tests/、examples/、docs/developer_reference/ |
+| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，99 项单卡测试通过；双卡 HCCL 测试通过 | tests/、examples/、docs/developer_reference/ |
 
-测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 48 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
+测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 99 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
 
-现有测试主要覆盖：GEMM 非整块矩阵；Grouped GEMM 空分组；GQA 因果/非因果 Attention、单 Token MQA Decode；归一化和 GLU 的前向与梯度；两种 RoPE 布局、Partial/QK RoPE 及旋转表梯度；以及 GEMM 对非连续输入的拒绝。GEMM、Grouped GEMM、FlashAttention 的反向仍未实现，也没有对所有 API 的错误输入和性能回归建立完整矩阵。
+现有测试主要覆盖：矩阵非整块和空分组、GQA/MQA Attention 及 dQ/dK/dV、归一化和 GLU 梯度、RoPE 布局及旋转表梯度、Loss Reduction 和 Ignore Index、MoE 重复路由和概率梯度、Causal Conv1D 前向/反向及 Decode State。尚未覆盖量化、Paged KV Cache、Varlen Attention 和完整模型性能回归。
 
 README 将 Triton、TileLang、CATLASS 列为项目支持方向，但从当前目录看，只有 Triton 后端包含实际 Kernel。路线图因此把 TileLang/CATLASS 视为待建设后端，而不是已实现能力。项目没有在仓库树中提供可据以确认 NPU 通过状态的 CI 工作流记录。
 
@@ -194,7 +194,7 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 - 覆盖已声明的 FP16/BF16/FP32 类型、非整块维度和代表性 Shape；容差按算子和 dtype 说明。
 - backward 不得依赖未定义的输入原位修改或隐式保存状态。
 
-### 阶段二：通用训练算子与本地 MoE 数据路径（P1）
+### 阶段二：通用训练算子与本地 MoE 数据路径（已实现）
 
 范围：
 
@@ -227,7 +227,7 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 - 采样覆盖温度、TopK、TopP、随机数种子、并列值和索引 dtype。
 - 通过公共 API 测量，并将 Kernel 延迟与端到端推理收益分开报告。
 
-### 阶段四：模型专用与高性能后端（P3/P4）
+### 阶段四：模型专用与高性能后端（算法基线已实现）
 
 范围：
 
@@ -277,18 +277,18 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 ## 8. 近期建议清单
 
-阶段一已完成。下一批实现建议固定为以下八项，避免同时引入过多模型专用依赖：
+阶段一和阶段二已完成。下一批实现建议聚焦推理路径：
 
-1. Cross Entropy 前向/反向。
-2. Fused Linear Cross Entropy 或 Chunk/Cut Cross Entropy。
-3. LayerNorm 和 Softmax。
-4. Gated RMSNorm。
-5. MoE Token Permute/Unpermute。
-6. Causal Conv1D 前向和 Decode State 更新。
-7. FlashAttention Backward。
-8. Varlen FlashAttention。
+1. Varlen Prefill/Decode Attention。
+2. Paged KV Cache 读写和 Block Table 索引。
+3. TopK/TopP 和 Sampler。
+4. Q/K RoPE 与 KV Cache Update 融合。
+5. Contiguous/Masked Grouped GEMM。
+6. MoE Align Block Size。
+7. Speculative Decode Verify 和 Tree Attention。
+8. Grammar Bitmask。
 
-完成上述算子后，再分别推进本地 MoE、推理 KV Cache 和稀疏 Attention 三条路径。
+完成上述算子后，再推进量化、稀疏 Attention、线性注意力和多卡通信。
 
 ## 9. 与当前仓库实现对齐的决策规则
 

@@ -1,6 +1,6 @@
 # LLM 核心算子与参考实现
 
-本仓库在 `ascendkernel/triton/` 提供 GEMM、Grouped GEMM、FlashAttention、归一化、GLU 激活和 RoPE 的 Triton-Ascend 实现。RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU 和 RoPE 支持自动微分；其他算子当前为前向实现。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
+本仓库在 `ascendkernel/triton/` 提供矩阵计算、Attention、归一化、GLU 激活、RoPE、Loss、MoE 和 Causal Conv1D 的 Ascend 实现，公开训练接口均支持自动微分。实现以 Triton-Ascend 为主，MoE 使用 NPU 原生 Gather，FlashAttention 反向采用按 Head 的 FP32 重算基线。它们用于学习、数值验证和后续调优，不等同于官方融合算子的全部功能或性能。
 
 ## 本仓库接口
 
@@ -16,6 +16,17 @@
 | Clipped SwiGLU | `clipped_swiglu(hidden_states, limit, alpha, bias)` | Gate 上界截断、Value 双侧截断，支持反向 |
 | RoPE | `rotary_position_embedding(hidden_states, cosine, sine, interleaved, rotary_dimension)` | BSHD 和 `[S, rotary_dimension]` 旋转表，支持 half-split、interleaved、Partial RoPE 和反向 |
 | Q/K RoPE | `rotary_position_embedding_qk(query, key, cosine, sine, interleaved, rotary_dimension)` | 对 Q/K 应用同一旋转表，保留两者梯度 |
+
+| Dropout+Add+RMSNorm | `dropout_add_rms_norm(hidden_states, residual, weight, dropout_probability, epsilon)` | Dropout、Residual 和 RMSNorm 融合，保存 Mask 用于反向 |
+| Gated RMSNorm | `gated_rms_norm(hidden_states, gate, weight, epsilon)` | RMSNorm 后乘 SiLU Gate，支持反向 |
+| LayerNorm | `layer_norm(hidden_states, weight, bias, epsilon)` | FP32 均值和方差，支持输入、权重和 Bias 梯度 |
+| Softmax | `softmax(hidden_states)` | 最后一维 Softmax，支持反向 |
+| CrossEntropy | `cross_entropy(logits, labels, ignore_index, reduction)` | 支持 Ignore Index 及 none/mean/sum |
+| FLCE | `fused_linear_cross_entropy(hidden_states, weight, labels, vocabulary_tile_size, ignore_index, reduction)` | 词表分块计算，避免完整 Logits 常驻 |
+| MoE Permute | `moe_token_permute(hidden_states, topk_indices, num_experts)` | 返回专家重排、排序索引和每组行数 |
+| MoE Unpermute | `moe_token_unpermute(permuted_states, sorted_indices, topk, topk_weights)` | 恢复 Token 顺序并按路由权重合并 |
+| Causal Conv1D | `causal_conv1d(hidden_states, weight, bias, residual, activate)` | BTD 深度因果卷积，支持输入、权重、Bias 和 Residual 梯度 |
+| Conv1D Update | `causal_conv1d_update(hidden_states, conv_state, weight, bias, activate)` | BDT 单步 Decode，返回输出和新状态 |
 
 上述接口均要求输入位于同一 Ascend NPU，数据类型为 FP16、BF16 或 FP32，主要张量连续；输出为新分配张量，不修改输入。当前不包含量化、变长序列、Paged KV Cache 或自动调优。
 
@@ -47,9 +58,10 @@ NPU 测试使用独立的 PyTorch FP32 参考计算，覆盖 FP16/BF16/FP32、�
 
 ```bash
 export CC="$PWD/scripts/triton_cxx20_compiler.sh"
-pytest tests/test_triton_kernels.py tests/test_triton_training.py -m npu
-python examples/basic_kernels.py
-python examples/training_kernels.py
+pytest -m npu
+python examples/core_kernels.py
+python examples/normalization_activation.py
+python examples/loss_moe_attention.py
 ```
 
 基准脚本通过公共包装函数测量，先预热，再在每次计时后同步 NPU，报告中位耗时：
@@ -64,3 +76,8 @@ python benchmarks/triton_kernels.py rope --dtype bfloat16
 ```
 
 不同 TorchNPU、CANN 和 Triton-Ascend 版本支持的指令及最优块大小可能不同。在目标设备上完成数值验证后，再针对设备调整块大小、流水级数和调度参数。
+
+
+## 阶段四接口
+
+阶段四新增 Lightning Indexer、Sparse Shared-KV/MLA、GDN/KDA、Sinkhorn/mHC、Engram、INT8/FP8/FP4 和 HCCL 接口。FP8/FP4 当前为浮点量化参考路径；TileLang 与 CATLASS 后端尚未编译验证。接口、验证结果和限制见[阶段交付记录](stage_four_delivery.md)。
