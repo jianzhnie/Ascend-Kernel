@@ -40,6 +40,8 @@ if triton is not None:
         key_pointer,
         value_pointer,
         output_pointer,
+        log_sum_exp_pointer,
+        attention_mask_pointer,
         query_length: tl.constexpr,
         key_length: tl.constexpr,
         head_dimension: tl.constexpr,
@@ -47,6 +49,7 @@ if triton is not None:
         query_heads: tl.constexpr,
         key_value_heads: tl.constexpr,
         scale: tl.constexpr,
+        HAS_ATTENTION_MASK: tl.constexpr,
         IS_CAUSAL: tl.constexpr,
         BLOCK_QUERIES: tl.constexpr,
         BLOCK_KEYS: tl.constexpr,
@@ -96,6 +99,13 @@ if triton is not None:
             )
             scores = tl.dot(query, tl.trans(key)) * scale
             score_mask = key_indices[None, :] < key_length
+            if HAS_ATTENTION_MASK:
+                score_mask &= tl.load(
+                    attention_mask_pointer
+                    + batch_index * query_length * key_length
+                    + query_indices[:, None] * key_length
+                    + key_indices[None, :]
+                )
             if IS_CAUSAL:
                 diagonal_offset = key_length - query_length
                 score_mask = score_mask & (
@@ -119,6 +129,12 @@ if triton is not None:
             accumulator = tl.dot(probabilities.to(value.dtype), value, accumulator)
             running_maximum = new_maximum
         output = accumulator / running_sum[:, None]
+        log_sum_exp = running_maximum + tl.log(running_sum)
+        tl.store(
+            log_sum_exp_pointer + batch_head_index * query_length + query_indices,
+            log_sum_exp,
+            mask=query_indices < query_length,
+        )
         output_base = (
             output_pointer + batch_index * query_length * query_heads * value_dimension
         )
@@ -133,12 +149,13 @@ if triton is not None:
         )
 
 
-def flash_attention(
+def flash_attention_forward(
     query: "torch.Tensor",
     key: "torch.Tensor",
     value: "torch.Tensor",
     scale: float | None = None,
     is_causal: bool = False,
+    attention_mask: "torch.Tensor | None" = None,
 ) -> "torch.Tensor":
     """Compute BSHD attention with online FP32 softmax and GQA/MQA support.
 
@@ -154,7 +171,7 @@ def flash_attention(
         raise ValueError("query, key, and value must have the same dtype")
     if query.device != key.device or query.device != value.device:
         raise ValueError("query, key, and value must be on the same NPU")
-    if query.shape[0] != key.shape[0] or key.shape[:3] != value.shape[:3]:
+    if query.shape[0] != key.shape[0] or tuple(key.shape[:3]) != tuple(value.shape[:3]):
         raise ValueError("batch and key/value sequence dimensions must match")
     if query.shape[3] != key.shape[3]:
         raise ValueError("query and key head dimensions must match")
@@ -166,9 +183,21 @@ def flash_attention(
         raise ValueError("query heads must be divisible by key/value heads")
     if is_causal and query.shape[1] > key.shape[1]:
         raise ValueError("causal attention requires query_length <= key_length")
+    if attention_mask is not None:
+        if attention_mask.numel() != query.shape[0] * query.shape[1] * key.shape[1]:
+            raise ValueError("attention_mask must have shape [B,Sq,Sk]")
+        if attention_mask.dtype != torch.bool or attention_mask.device != query.device:
+            raise ValueError("attention_mask must be bool and on the query NPU")
+        if not attention_mask.is_contiguous():
+            raise ValueError("attention_mask must be contiguous")
     scale = query.shape[3] ** -0.5 if scale is None else scale
     output = torch.empty(
         (*query.shape[:3], value.shape[3]), dtype=query.dtype, device=query.device
+    )
+    log_sum_exp = torch.empty(
+        (query.shape[0], query.shape[2], query.shape[1]),
+        dtype=torch.float32,
+        device=query.device,
     )
     flash_attention_kernel[
         (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
@@ -177,6 +206,8 @@ def flash_attention(
         key,
         value,
         output,
+        log_sum_exp,
+        attention_mask if attention_mask is not None else query,
         query.shape[1],
         key.shape[1],
         query.shape[3],
@@ -184,10 +215,134 @@ def flash_attention(
         query.shape[2],
         key.shape[2],
         scale,
+        HAS_ATTENTION_MASK=attention_mask is not None,
         IS_CAUSAL=is_causal,
         BLOCK_QUERIES=32,
         BLOCK_KEYS=32,
         BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
         BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
     )
-    return output
+    return output, log_sum_exp
+
+
+if triton is not None:
+
+    class FlashAttentionFunction(torch.autograd.Function):
+        @staticmethod
+        def forward(
+            context: "torch.autograd.function.FunctionCtx",
+            query: "torch.Tensor",
+            key: "torch.Tensor",
+            value: "torch.Tensor",
+            scale: float | None,
+            is_causal: bool,
+            attention_mask: "torch.Tensor | None",
+        ) -> "torch.Tensor":
+            output, log_sum_exp = flash_attention_forward(
+                query, key, value, scale, is_causal, attention_mask
+            )
+            context.save_for_backward(query, key, value, output, log_sum_exp)
+            context.scale = query.shape[-1] ** -0.5 if scale is None else scale
+            context.is_causal = is_causal
+            context.attention_mask = attention_mask
+            return output
+
+        @staticmethod
+        def backward(
+            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
+        ) -> tuple["torch.Tensor", "torch.Tensor", "torch.Tensor", None, None, None]:
+            query, key, value, output, log_sum_exp = context.saved_tensors
+            grad_output = grad_output.contiguous()
+            delta = (grad_output.float() * output.float()).sum(-1).permute(0, 2, 1)
+            grad_query = torch.zeros_like(query)
+            grad_key = torch.zeros_like(key)
+            grad_value = torch.zeros_like(value)
+            query_groups = query.shape[2] // key.shape[2]
+            for batch_index in range(query.shape[0]):
+                for key_head_index in range(key.shape[2]):
+                    key_float = key[batch_index, :, key_head_index].float()
+                    value_float = value[batch_index, :, key_head_index].float()
+                    for group_index in range(query_groups):
+                        query_head_index = key_head_index * query_groups + group_index
+                        query_float = query[batch_index, :, query_head_index].float()
+                        scores = query_float @ key_float.t() * context.scale
+                        if context.attention_mask is not None:
+                            scores = scores.masked_fill(
+                                ~context.attention_mask[batch_index], float("-inf")
+                            )
+                        if context.is_causal:
+                            query_positions = torch.arange(
+                                query.shape[1], device=query.device
+                            )[:, None]
+                            key_positions = torch.arange(
+                                key.shape[1], device=key.device
+                            )[None, :]
+                            scores = scores.masked_fill(
+                                key_positions
+                                > query_positions + key.shape[1] - query.shape[1],
+                                float("-inf"),
+                            )
+                        probabilities = torch.exp(
+                            scores
+                            - log_sum_exp[batch_index, query_head_index].unsqueeze(-1)
+                        )
+                        head_grad_output = grad_output[
+                            batch_index, :, query_head_index
+                        ].float()
+                        grad_value[batch_index, :, key_head_index] += (
+                            probabilities.t() @ head_grad_output
+                        )
+                        grad_probabilities = head_grad_output @ value_float.t()
+                        grad_scores = probabilities * (
+                            grad_probabilities
+                            - delta[batch_index, query_head_index].unsqueeze(-1)
+                        )
+                        grad_scores *= context.scale
+                        grad_query[batch_index, :, query_head_index] = (
+                            grad_scores @ key_float
+                        )
+                        grad_key[batch_index, :, key_head_index] += (
+                            grad_scores.t() @ query_float
+                        )
+            return grad_query, grad_key, grad_value, None, None, None
+
+
+def flash_attention(
+    query: "torch.Tensor",
+    key: "torch.Tensor",
+    value: "torch.Tensor",
+    scale: float | None = None,
+    is_causal: bool = False,
+    attention_mask: "torch.Tensor | None" = None,
+) -> "torch.Tensor":
+    """Compute BSHD attention with online FP32 softmax and autograd support."""
+    require_backend()
+    validate_attention_tensor(query, "query")
+    validate_attention_tensor(key, "key")
+    validate_attention_tensor(value, "value")
+    if query.dtype != key.dtype or query.dtype != value.dtype:
+        raise ValueError("query, key, and value must have the same dtype")
+    if query.device != key.device or query.device != value.device:
+        raise ValueError("query, key, and value must be on the same NPU")
+    if query.shape[0] != key.shape[0] or tuple(key.shape[:3]) != tuple(value.shape[:3]):
+        raise ValueError("batch and key/value sequence dimensions must match")
+    if query.shape[3] != key.shape[3]:
+        raise ValueError("query and key head dimensions must match")
+    if min(query.shape) == 0 or min(key.shape) == 0 or min(value.shape) == 0:
+        raise ValueError(
+            "batch, sequence, head, and feature dimensions must be non-empty"
+        )
+    if query.shape[2] % key.shape[2] != 0:
+        raise ValueError("query heads must be divisible by key/value heads")
+    if is_causal and query.shape[1] > key.shape[1]:
+        raise ValueError("causal attention requires query_length <= key_length")
+    if attention_mask is not None:
+        if attention_mask.numel() != query.shape[0] * query.shape[1] * key.shape[1]:
+            raise ValueError("attention_mask must have shape [B,Sq,Sk]")
+        if attention_mask.dtype != torch.bool or attention_mask.device != query.device:
+            raise ValueError("attention_mask must be bool and on the query NPU")
+        if not attention_mask.is_contiguous():
+            raise ValueError("attention_mask must be contiguous")
+    return FlashAttentionFunction.apply(
+        query, key, value, scale, is_causal, attention_mask
+    )

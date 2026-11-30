@@ -158,8 +158,63 @@ if triton is not None:
                 mask=output_mask,
             )
 
+    @triton.jit
+    def grouped_gemm_weight_backward_kernel(
+        left_pointer,
+        grad_output_pointer,
+        cumulative_rows_pointer,
+        grad_weight_pointer,
+        column_count: tl.constexpr,
+        reduction_size: tl.constexpr,
+        left_row_stride: tl.constexpr,
+        grad_output_row_stride: tl.constexpr,
+        grad_weight_group_stride: tl.constexpr,
+        grad_weight_row_stride: tl.constexpr,
+        BLOCK_REDUCTION: tl.constexpr,
+        BLOCK_ROWS: tl.constexpr,
+        BLOCK_COLUMNS: tl.constexpr,
+    ):
+        group_index = tl.program_id(0)
+        tile_id = tl.program_id(1)
+        row_tile_count = tl.cdiv(reduction_size, BLOCK_ROWS)
+        reduction_tile_id = tile_id % row_tile_count
+        column_tile_id = tile_id // row_tile_count
+        group_start = tl.load(cumulative_rows_pointer + group_index)
+        group_end = tl.load(cumulative_rows_pointer + group_index + 1)
+        reduction_indices = reduction_tile_id * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+        column_indices = column_tile_id * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+        accumulator = tl.zeros((BLOCK_ROWS, BLOCK_COLUMNS), dtype=tl.float32)
+        for row_start in range(group_start, group_end, BLOCK_REDUCTION):
+            row_indices = row_start + tl.arange(0, BLOCK_REDUCTION)
+            left = tl.load(
+                left_pointer
+                + row_indices[:, None] * left_row_stride
+                + reduction_indices[None, :],
+                mask=(row_indices[:, None] < group_end)
+                & (reduction_indices[None, :] < reduction_size),
+                other=0.0,
+            )
+            grad_output = tl.load(
+                grad_output_pointer
+                + row_indices[:, None] * grad_output_row_stride
+                + column_indices[None, :],
+                mask=(row_indices[:, None] < group_end)
+                & (column_indices[None, :] < column_count),
+                other=0.0,
+            )
+            accumulator = tl.dot(tl.trans(left), grad_output, accumulator)
+        tl.store(
+            grad_weight_pointer
+            + group_index * grad_weight_group_stride
+            + reduction_indices[:, None] * grad_weight_row_stride
+            + column_indices[None, :],
+            accumulator,
+            mask=(reduction_indices[:, None] < reduction_size)
+            & (column_indices[None, :] < column_count),
+        )
 
-def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+
+def gemm_forward(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
     """Return left @ right for contiguous 2D NPU tensors without mutating inputs.
 
     FP16, BF16, and FP32 inputs share one dtype and accumulate in FP32.
@@ -189,7 +244,7 @@ def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
     return output
 
 
-def grouped_gemm(
+def grouped_gemm_forward(
     left: "torch.Tensor",
     right: "torch.Tensor",
     group_row_counts: "torch.Tensor",
@@ -259,3 +314,116 @@ def grouped_gemm(
         BLOCK_REDUCTION=32,
     )
     return output
+
+
+if triton is not None:
+
+    class GEMMFunction(torch.autograd.Function):
+        @staticmethod
+        def forward(
+            context: "torch.autograd.function.FunctionCtx",
+            left: "torch.Tensor",
+            right: "torch.Tensor",
+        ) -> "torch.Tensor":
+            context.save_for_backward(left, right)
+            return gemm_forward(left, right)
+
+        @staticmethod
+        def backward(
+            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
+        ) -> tuple["torch.Tensor", "torch.Tensor"]:
+            left, right = context.saved_tensors
+            grad_output = grad_output.contiguous()
+            grad_left = gemm_forward(grad_output, right.t().contiguous())
+            grad_right = gemm_forward(left.t().contiguous(), grad_output)
+            return grad_left, grad_right
+
+    class GroupedGEMMFunction(torch.autograd.Function):
+        @staticmethod
+        def forward(
+            context: "torch.autograd.function.FunctionCtx",
+            left: "torch.Tensor",
+            right: "torch.Tensor",
+            group_row_counts: "torch.Tensor",
+        ) -> "torch.Tensor":
+            context.save_for_backward(left, right, group_row_counts)
+            return grouped_gemm_forward(left, right, group_row_counts)
+
+        @staticmethod
+        def backward(
+            context: "torch.autograd.function.FunctionCtx", grad_output: "torch.Tensor"
+        ) -> tuple["torch.Tensor", "torch.Tensor", None]:
+            left, right, group_row_counts = context.saved_tensors
+            grad_output = grad_output.contiguous()
+            grad_left = grouped_gemm_forward(
+                grad_output, right.transpose(1, 2).contiguous(), group_row_counts
+            )
+            cumulative_rows = torch.zeros(
+                right.shape[0] + 1, dtype=torch.int64, device=left.device
+            )
+            cumulative_rows[1:] = group_row_counts.to(left.device).cumsum(0)
+            grad_weight = torch.empty_like(right)
+            row_tile_count = triton.cdiv(left.shape[1], 32)
+            grid = (right.shape[0], row_tile_count * triton.cdiv(right.shape[2], 64))
+            grouped_gemm_weight_backward_kernel[grid](
+                left,
+                grad_output,
+                cumulative_rows,
+                grad_weight,
+                right.shape[2],
+                left.shape[1],
+                left.stride(0),
+                grad_output.stride(0),
+                grad_weight.stride(0),
+                grad_weight.stride(1),
+                BLOCK_REDUCTION=32,
+                BLOCK_ROWS=32,
+                BLOCK_COLUMNS=64,
+            )
+            grad_weight *= (group_row_counts.to(left.device) != 0).view(-1, 1, 1)
+            return grad_left, grad_weight, None
+
+
+def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+    """Return left @ right with FP32 accumulation and autograd support."""
+    require_backend()
+    validate_matmul_inputs(left, right)
+    return GEMMFunction.apply(left, right)
+
+
+def grouped_gemm(
+    left: "torch.Tensor",
+    right: "torch.Tensor",
+    group_row_counts: "torch.Tensor",
+) -> "torch.Tensor":
+    """Multiply packed M-axis groups with per-group autograd support."""
+    require_backend()
+    if left.ndim != 2 or right.ndim != 3:
+        raise ValueError("left must be 2D and right must be 3D")
+    if left.shape[1] != right.shape[1]:
+        raise ValueError("left.shape[1] must equal right.shape[1]")
+    if min(left.shape[0], left.shape[1], right.shape[0], right.shape[2]) == 0:
+        raise ValueError("matrix dimensions and group count must be non-empty")
+    if group_row_counts.ndim != 1 or group_row_counts.shape[0] != right.shape[0]:
+        raise ValueError("group_row_counts must be 1D with one entry per group")
+    if group_row_counts.dtype != torch.int64:
+        raise ValueError("group_row_counts must have dtype int64")
+    if (
+        left.dtype != right.dtype
+        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
+    ):
+        raise ValueError(
+            "left and right must share float16, bfloat16, or float32 dtype"
+        )
+    if left.device.type != "npu" or right.device != left.device:
+        raise ValueError("left and right must be on the same Ascend NPU")
+    if not left.is_contiguous() or not right.is_contiguous():
+        raise ValueError("left and right must be contiguous")
+    if not group_row_counts.is_contiguous():
+        raise ValueError("group_row_counts must be contiguous")
+    counts = group_row_counts.cpu()
+    if torch.any(counts < 0):
+        raise ValueError("group_row_counts entries must be non-negative")
+    if int(counts.sum()) != left.shape[0]:
+        raise ValueError("group_row_counts must sum to left.shape[0]")
+    return GroupedGEMMFunction.apply(left, right, group_row_counts)

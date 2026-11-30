@@ -46,7 +46,7 @@ python -m ascendkernel.cli doctor
 
 ## 已实现算子
 
-Triton-Ascend 后端提供 GEMM、Grouped GEMM、FlashAttention、归一化、激活函数和 RoPE 算子。RMSNorm、Add+RMSNorm、L2Norm、SwiGLU、Clipped SwiGLU 和 RoPE 支持自动微分：
+Triton-Ascend 后端提供矩阵计算、Attention、归一化、激活函数、RoPE、Loss、MoE 和 Causal Conv1D 算子，公开训练接口均支持自动微分。阶段二新增 LayerNorm、Softmax、Gated/Dropout RMSNorm、CrossEntropy、词表分块 FLCE、MoE 重排、Causal Conv1D，以及 GEMM、Grouped GEMM、FlashAttention 的反向：
 
 ```python
 from ascendkernel.triton import (
@@ -67,7 +67,7 @@ normalized = rms_norm(hidden_npu, weight_npu)
 normalized.sum().backward()
 ```
 
-输入契约、昇腾官方文档、DeepSeek 开源实现链接及测试方法见[核心算子参考](docs/developer_reference/operator_references.md)。训练与推理基础设施的可移植算子清单和实施顺序见[算子移植规划](docs/developer_reference/portable_operator_roadmap.md)。
+输入契约、昇腾官方文档、DeepSeek 开源实现链接及测试方法见[核心算子参考](docs/developer_reference/operator_references.md)。训练与推理基础设施的可移植算子清单和实施顺序见[算子移植规划](docs/developer_reference/portable_operator_roadmap.md)。阶段一、二、四的实现证据、验收标准和未覆盖项见[交付记录](docs/developer_reference/stage_four_delivery.md)。
 
 ## 开发规范
 
