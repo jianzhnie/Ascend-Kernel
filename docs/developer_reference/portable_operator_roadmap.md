@@ -1,25 +1,67 @@
 # 训练与推理算子移植调研及实施规划
 
-## 1. 目标与范围
+## 1. 文档目的与仓库现状
 
-本文梳理 GitCode、GitHub 上可用于 Ascend-Kernel 的训练与推理基础设施，重点回答三个问题：哪些仓库包含可复用的设备代码，哪些算子适合当前仓库，移植应按什么顺序进行。
+本文用于回答三个不同层面的问题：当前仓库已经实现什么、外部项目有哪些值得研究的实现、下一步按什么依赖顺序推进。**候选清单不等于当前仓库能力，也不等于已经通过目标设备验证。**
 
-本仓库当前已有 GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU、RoPE 的 Triton-Ascend 前向实现。已在 Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0 环境完成 26 项数值测试。现阶段的主要缺口是反向传播、训练融合、大词表 Loss、MoE 数据重排、KV Cache 管理和推理采样。
+### 1.1 当前仓库的可核实状态
 
-本文不将 Python 包装函数等同于设备 Kernel，也不默认 Ascend 950 的实现能在 Ascend910 上运行。所有候选算子仍需经过接口核对、独立数值参考和真实设备验证。
+以下结论以当前仓库文件和公开接口为依据；算子接口细节以 [核心算子参考](operator_references.md) 为准。
 
-## 2. 移植方式分级
-
-| 级别 | 含义 | 典型处理 |
+| 维度 | 当前状态 | 仓库依据 |
 | --- | --- | --- |
-| A | 面向 Ascend 的 Triton 实现，依赖较少 | 调整导入、接口和块大小后直接验证 |
-| B | 面向 Ascend 的 AscendC、TileLang 或 CATLASS 实现 | 迁移设备代码、Tiling、构建和 Python Binding，核对芯片及 CANN 版本 |
-| C | 面向 GPU 的 Triton 实现 | 保留算法，改写硬件相关索引、自动调优和边界处理 |
-| D | TorchNPU、CANN、vLLM 等框架的 API 包装 | 作为接口和数值参考，不视为独立 Kernel 移植 |
+| 已公开的 Triton 算子 | GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU、RoPE 六个前向接口 | README、ascendkernel/triton/__init__.py |
+| Triton 实现文件 | 矩阵计算、Attention/RoPE、归一化/激活三个模块 | ascendkernel/triton/matmul.py、attention.py、normalization.py |
+| TileLang / CATLASS | 目前只有后端包初始化文件，尚未看到可调用的算子实现 | ascendkernel/tilelang/__init__.py、ascendkernel/catlass/__init__.py |
+| 反向传播 | 当前六个公开接口没有仓库自定义的 backward/autograd 实现 | 三个 Triton 实现模块及公开接口 |
+| 正确性测试 | 8 个测试函数，按参数展开为 26 个测试用例；覆盖 FP16、BF16、FP32 及若干边界布局 | tests/test_triton_kernels.py |
+| 性能基准 | 提供上述六个接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
+| 设备验证记录 | 仓库测试代码声明了 NPU 测试，但未随代码保存可审计的设备、CANN、Triton-Ascend 版本及测试运行报告 | tests/、benchmarks/、docs/developer_reference/ |
 
-优先级使用 P0 至 P4：P0 为当前最直接的基础能力，P4 为模型专用或依赖较重的长期工作。
+测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。因此，**26 是测试代码定义的参数组合数量，不代表本次文档修改时已在某个设备上全部运行通过**。仓库中也没有足够的运行记录来独立确认 Ascend 型号、CANN 版本或某一软件栈的通过状态。
+
+现有测试主要覆盖：GEMM 非整块矩阵；Grouped GEMM 空分组；RMSNorm、SwiGLU；GQA 因果/非因果 Attention、单 Token MQA Decode；两种 RoPE 布局；以及 GEMM 对非连续输入的拒绝。当前没有梯度测试，也没有对所有 API 的错误输入、非连续布局和性能回归建立完整矩阵。
+
+README 将 Triton、TileLang、CATLASS 列为项目支持方向，但从当前目录看，只有 Triton 后端包含实际 Kernel。路线图因此把 TileLang/CATLASS 视为待建设后端，而不是已实现能力。项目没有在仓库树中提供可据以确认 NPU 通过状态的 CI 工作流记录。
+
+### 1.2 规划范围与事实边界
+
+路线图覆盖训练基础算子、Loss、MoE 数据路径、Attention/KV Cache、采样和模型专用算子。对每个候选项都要区分：
+
+- **仓库现状**：当前分支是否有实现、公开接口和测试。
+- **上游参考**：外部项目是否存在可研究的代码或 API；主分支链接不构成固定版本承诺。
+- **目标环境状态**：是否在明确的 Ascend 芯片、CANN 和后端版本组合上编译、运行并通过测试。
+
+除非测试报告明确记录了设备和软件版本，否则不得把“上游存在实现”“本地代码可导入”或“测试用例已编写”描述成“目标设备已验证”。
+
+## 2. 移植来源分级与优先级定义
+
+### 2.1 来源与移植方式
+
+| 级别 | 来源类型 | 可复用的部分 | 必须重新确认的内容 |
+| --- | --- | --- | --- |
+| A | 面向 Ascend 的 Triton 实现 | Kernel 算法、Triton-Ascend 特定写法和测试思路 | 目标芯片、CANN、Triton-Ascend 版本、支持的指令和布局；同为 Ascend 不代表可直接运行 |
+| B | Ascend C、TileLang、CATLASS 等设备实现 | 计算流程、Tiling、数据布局和调度设计 | 构建链、Kernel Launch、Host Binding、Workspace、同步机制及芯片适配 |
+| C | 面向 CUDA/GPU 的 Triton 或其他 GPU Kernel | 数学公式、分块算法、融合策略和参考测试 | 硬件相关索引、内存语义、同步、原子操作、精度和自动调优逻辑通常需要重写 |
+| D | TorchNPU、CANN、vLLM、SGLang 等 API 或框架集成 | API 契约、模型调用路径、边界语义和对照基准 | 需要区分框架封装与设备 Kernel；仅有 API 调用不能计为本仓库新增 Kernel |
+
+A–D 描述的是**来源和移植工作量**，不是实现质量评级。特别是 B 类包含不同编程模型，不应因为同属 B 就假设代码可以互换。
+
+### 2.2 候选优先级
+
+| 优先级 | 含义 | 典型决策 |
+| --- | --- | --- |
+| P0 | 补齐当前六个公开 Kernel 的关键能力和可验证性 | 优先解决已有接口的反向传播、autograd 契约和缺失测试 |
+| P1 | 通用训练能力及本地 MoE 最小闭环 | 增加常用融合算子、Loss 和 Token 重排 |
+| P2 | 通用推理能力 | Prefill/Decode、KV Cache、采样及变长输入 |
+| P3 | 特定模型或格式能力 | 稀疏 Attention、线性注意力、量化和模型专用变体 |
+| P4 | 高硬件/系统依赖能力 | 多卡通信、跨节点调度及依赖特定互联的实现 |
+
+优先级只表示建议的调研/实施顺序，不表示代码已经存在、已分配人力或已达到可发布状态。若芯片兼容性、许可证或独立数值参考未确认，应先补齐证据，不因优先级高而直接移植。
 
 ## 3. 重点仓库与可复用内容
+
+本节是上游调研入口，不是已完成的兼容性认证。表中列出的算子名称和目录用于定位代码；上游 main/master 会变化，正式移植前必须核对具体文件、固定 Commit、许可证和目标设备支持说明。对没有固定文件路径的仓库，不应把项目级 README 当作某个算子实现的证据。
 
 | 仓库 | 方向 | 可复用内容 | 移植级别 |
 | --- | --- | --- | --- |
@@ -36,7 +78,7 @@
 | [deepseek-ai/FlashMLA](https://github.com/deepseek-ai/FlashMLA) | MLA 和稀疏 Attention | Ascend 稀疏 Prefill/Decode、Norm+RoPE+Attention 融合 | B |
 | [deepseek-ai/TileKernels](https://github.com/deepseek-ai/TileKernels) | TileLang 训练与推理算子 | MoE Routing、Per-token/Block/Channel 量化、SwiGLU+Quant、Engram、mHC、RoPE | B |
 | [deepseek-ai/DeepSelect](https://github.com/deepseek-ai/DeepSelect) | TopK | DSA Indexer TopK、大词表 Sampling TopK、变长行 | B |
-| [deepseek-ai/DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 专家并行通信 | MoE Dispatch/Combine、Bucket Collectives、PP Send/Recv | B，暂不适合当前 Ascend910 |
+| [deepseek-ai/DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 专家并行通信 | MoE Dispatch/Combine、Bucket Collectives、PP Send/Recv | B；需单独核对硬件与互联版本 |
 | [triton-lang/triton-ascend](https://github.com/triton-lang/triton-ascend) | 编译器 | Triton-Ascend 支持能力、示例和兼容性参考 | 不作为算子来源 |
 | [tile-ai/tilelang](https://github.com/tile-ai/tilelang) | Kernel DSL | TileLang 算法、调度和 Ascend 后端参考 | 不作为直接依赖引入 |
 
@@ -46,9 +88,9 @@
 
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
-| L2Norm 前向/反向 | [MindSpeed L2Norm](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/triton/l2norm.py)、[MindSpeed-Ops](https://gitcode.com/Ascend/MindSpeed-Ops) | 与 RMSNorm 结构相近，含反向和 autograd，适合首先移植 | P0 |
+| L2Norm 前向/反向 | [MindSpeed L2Norm](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/triton/l2norm.py)、[MindSpeed-Ops](https://gitcode.com/Ascend/MindSpeed-Ops) | 与 RMSNorm 结构相近，但属于新增算子；先核对上游反向接口和目标设备支持 | P1 |
 | RMSNorm 反向 | [Liger RMSNorm](https://github.com/linkedin/Liger-Kernel/blob/main/src/liger_kernel/ops/rms_norm.py)、[T-Rex RMSNorm](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_rms_norm_without_weight_backward) | 补齐现有前向实现，需返回输入和权重梯度 | P0 |
-| Add+RMSNorm | [Liger Add+RMSNorm](https://github.com/linkedin/Liger-Kernel/blob/main/src/liger_kernel/ops/fused_add_rms_norm.py)、[MindSpeed](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/dropout_add_rms_norm.py) | 融合 Residual Add 和归一化，返回归一化结果及新 Residual | P0 |
+| Add+RMSNorm | [Liger Add+RMSNorm](https://github.com/linkedin/Liger-Kernel/blob/main/src/liger_kernel/ops/fused_add_rms_norm.py)、[MindSpeed](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/dropout_add_rms_norm.py) | 融合 Residual Add 和归一化；需先固定 residual 输出、原位行为和反向语义 | P1 |
 | Dropout+Add+RMSNorm | [MindSpeed](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/dropout_add_rms_norm.py) | 训练常用融合，需固定 RNG 语义并测试训练/评估模式 | P1 |
 | Gated RMSNorm | [vLLM Ascend](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/ops/fused_rms_norm_gated.py)、[MindSpeed-Ops](https://gitcode.com/Ascend/MindSpeed-Ops) | 归一化后与门控相乘，适用于 Qwen、KDA 等架构 | P1 |
 | LayerNorm、Softmax | [Liger](https://github.com/linkedin/Liger-Kernel/tree/main/src/liger_kernel/ops)、[FlagGems](https://github.com/flagos-ai/FlagGems/tree/master/src/flag_gems/ops) | 通用基础算子，可复用 Reduction 和反向测试框架 | P1 |
@@ -59,7 +101,7 @@
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
 | SwiGLU 反向 | [Liger SwiGLU](https://github.com/linkedin/Liger-Kernel/blob/main/src/liger_kernel/ops/swiglu.py) | 与现有前向共用布局，直接补训练能力 | P0 |
-| Clipped SwiGLU 前向/反向 | [FSDPTurbo](https://gitcode.com/Ascend/FSDPTurbo/tree/main/fsdp_turbo/ops/clipped_swiglu)、[T-Rex Forward](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_swi_glu_limit)、[T-Rex Backward](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_swi_glu_limit_backward) | 增加 Clamp、SiLU 和乘法融合，需明确 Gate/Value 顺序及 Clamp 参数 | P0 |
+| Clipped SwiGLU 前向/反向 | [FSDPTurbo](https://gitcode.com/Ascend/FSDPTurbo/tree/main/fsdp_turbo/ops/clipped_swiglu)、[T-Rex Forward](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_swi_glu_limit)、[T-Rex Backward](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_swi_glu_limit_backward) | 属于已有 SwiGLU 之外的变体；先完成基础 SwiGLU backward，再固定 Clamp 和 Gate/Value 语义 | P1 |
 | RoPE 反向 | [Liger RoPE](https://github.com/linkedin/Liger-Kernel/blob/main/src/liger_kernel/ops/rope.py)、[T-Rex](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_scale_rope_grad) | 覆盖 half-split 和 interleaved，测试 Cos/Sin 广播与梯度 | P0 |
 | Scale+RoPE、Partial RoPE | [T-Rex](https://github.com/SLAI-AITP/SLAI-T-Rex/tree/main/kernel/csrc/wind_scale_rope)、[vLLM Ascend](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/ops/rotary_embedding.py) | 支持只旋转部分 Head Dimension，减少 Scale 和 RoPE 两次遍历 | P1 |
 | Q/K RoPE+KV Cache Update | [vLLM Ascend](https://github.com/vllm-project/vllm-ascend/tree/main/vllm_ascend/ops)、[FlashMLA](https://github.com/deepseek-ai/FlashMLA) | 面向 Decode，需明确 Position IDs、Cache Stride 和原位修改契约 | P2 |
@@ -82,13 +124,16 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
+| GEMM / Grouped GEMM backward 与 autograd | [本仓库 matmul.py](../../ascendkernel/triton/matmul.py)、[Triton](https://github.com/triton-lang/triton) | 当前接口仅提供前向；需要明确输入梯度、权重梯度、分组归约和 autograd 包装，不应把前向正确等同于可训练 | P0 |
+| 算子 | 主要来源 | 价值与移植说明 | 优先级 |
+| --- | --- | --- | --- |
 | Token Permute/Unpermute | [MindSpeed Permute](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/npu_moe_token_permute.py)、[Unpermute](https://gitcode.com/Ascend/MindSpeed/blob/master/mindspeed/ops/npu_moe_token_unpermute.py) | 与现有 Grouped GEMM 组成完整本地 MoE 路径，包含概率加权和重复 Token | P1 |
-| Router TopK 与概率计算 | [TileKernels](https://github.com/deepseek-ai/TileKernels)、[DeepSelect](https://github.com/deepseek-ai/DeepSelect) | 支持 Expert 选择和 Sampling；先复用接口及参考，不直接引入 Ascend 950 专用代码 | P2 |
+| Router TopK 与概率计算 | [TileKernels](https://github.com/deepseek-ai/TileKernels)、[DeepSelect](https://github.com/deepseek-ai/DeepSelect) | 支持 Expert 选择和 Sampling；先复用接口及参考，具体设备实现须确认芯片与工具链约束 | P2 |
 | MoE Align Block Size | [vLLM Ascend Fused MoE](https://github.com/vllm-project/vllm-ascend/tree/main/vllm_ascend/ops/fused_moe) | 将变长专家输入对齐到 GEMM Block，减少无效计算 | P2 |
 | Contiguous/Masked Grouped GEMM | [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM)、[DeepGEMM-Ascend](https://github.com/deepseek-ai/DeepGEMM-Ascend) | 分别面向 Prefill 和 CUDA Graph Decode，补现有 Packed M 轴布局 | P2 |
 | Grouped GEMM+SwiGLU+Quant | [MindSpeed](https://gitcode.com/Ascend/MindSpeed/tree/master/mindspeed/ops)、[TileKernels](https://github.com/deepseek-ai/TileKernels) | 减少专家中间结果读写，依赖量化 Scale 布局 | P3 |
 | FP8/FP4 GEMM | [DeepGEMM-Ascend](https://github.com/deepseek-ai/DeepGEMM-Ascend) | 先核对芯片和 CANN，再决定复用 CATLASS 或接入库 | P3 |
-| Dispatch/Combine | [DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 面向专家并行，依赖 Ascend 950、UBMEM/URMA 和多卡拓扑 | P4 |
+| Dispatch/Combine | [DeepEP-Ascend](https://github.com/deepseek-ai/DeepEP-Ascend) | 面向专家并行；目标芯片、互联协议、HCCL/CANN 和多卡拓扑必须按上游版本逐项确认 | P4 |
 
 本地 MoE 的最小闭环为：Router → Permute → Grouped GEMM → SwiGLU → Grouped GEMM → Unpermute。先完成该闭环，再考虑跨卡 Dispatch/Combine。
 
@@ -96,7 +141,7 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 | 算子 | 主要来源 | 价值与移植说明 | 优先级 |
 | --- | --- | --- | --- |
-| FlashAttention Backward | [Triton Tutorial](https://github.com/triton-lang/triton/blob/main/python/tutorials/06-fused-attention.py)、[FlagGems](https://github.com/flagos-ai/FlagGems/tree/master/src/flag_gems/ops) | 训练必需，需保存 LogSumExp，并分别计算 dQ/dK/dV | P2 |
+| FlashAttention Backward | [Triton Tutorial](https://github.com/triton-lang/triton/blob/main/python/tutorials/06-fused-attention.py)、[FlagGems](https://github.com/flagos-ai/FlagGems/tree/master/src/flag_gems/ops) | 补齐已有 Attention 的训练能力；需设计 LogSumExp/中间量保存策略并分别验证 dQ/dK/dV | P0 |
 | Varlen Prefill/Decode | [vLLM Ascend](https://github.com/vllm-project/vllm-ascend/tree/main/vllm_ascend/ops)、[SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu) | 支持 Packed Sequence 和实际长度，避免 Padding 计算 | P2 |
 | Paged KV Cache Read/Write | [SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu/tree/main/csrc)、[vLLM Ascend](https://github.com/vllm-project/vllm-ascend) | 支持 Block Table、Cache 更新和批量位置索引 | P2 |
 | KV Cache Quant/Dequant | [SGL Kernel NPU](https://github.com/sgl-project/sgl-kernel-npu)、[vLLM Ascend](https://github.com/vllm-project/vllm-ascend) | 降低长上下文显存占用，需明确 Scale 和 Page 布局 | P3 |
@@ -131,62 +176,81 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 ## 5. 分阶段实施计划
 
-### 阶段一：补齐现有算子的训练能力
+建议按“已有接口闭环 → 通用训练 → 推理基础 → 模型专用与系统优化”推进。每阶段先建立稳定的接口和参考测试，再开展性能调优。
+
+### 阶段一：补齐现有 Kernel 的训练能力（P0）
 
 范围：
 
-1. L2Norm 前向/反向。
-2. RMSNorm 反向、Add+RMSNorm 前向/反向。
-3. SwiGLU 反向、Clipped SwiGLU 前向/反向。
-4. RoPE 反向、Partial RoPE、Q/K 同时旋转。
-5. 建立统一的 autograd 包装和梯度测试。
+1. 为 RMSNorm、SwiGLU、RoPE 定义并实现 backward/autograd；明确梯度输入、输出和保存的中间量。
+2. 评估 GEMM、Grouped GEMM 的 autograd 包装及梯度计算，验证分组边界、空分组和权重梯度归约。
+3. 为 FlashAttention 设计 backward：明确保存 LogSumExp 或其他必要中间量的策略，分别验证 dQ、dK、dV。
+4. 建立统一梯度测试：与独立 PyTorch FP32 参考对比，并在可行时使用 gradcheck 或有限差分辅助检查。
 
-验收标准：FP16、BF16、FP32 前向及梯度均与 PyTorch FP32 参考一致；覆盖非整块维度、广播、空批次策略和重复调用；不改变既有公共接口的输出。
+验收标准：
 
-### 阶段二：通用训练算子与本地 MoE 闭环
+- 每个公开 API 明确区分纯前向 Kernel 与 autograd 包装；不支持梯度的接口必须明确说明。
+- 输入梯度、参数梯度、广播和累加精度语义明确；不以仅前向的数值测试代替反向验收。
+- 覆盖已声明的 FP16/BF16/FP32 类型、非整块维度和代表性 Shape；容差按算子和 dtype 说明。
+- backward 不得依赖未定义的输入原位修改或隐式保存状态。
 
-范围：
-
-1. Cross Entropy、FLCE/CCE。
-2. LayerNorm、Softmax、GEGLU、Gated RMSNorm。
-3. Token Permute/Unpermute。
-4. Causal Conv1D 前向及 Decode State 更新。
-5. 完成本地 MoE 前向，再补专家权重和输入梯度。
-
-验收标准：大词表场景不物化完整 Softmax；Ignore Index、词表尾块和梯度缩放正确；MoE 覆盖空专家、单专家、重复 Token 和概率加权。
-
-### 阶段三：推理路径
+### 阶段二：通用训练算子与本地 MoE 数据路径（P1）
 
 范围：
 
-1. Varlen FlashAttention、FlashAttention Backward。
-2. Paged KV Cache、Q/K RoPE+Cache Update。
-3. TopK/TopP、Sampler。
-4. Contiguous/Masked Grouped GEMM、MoE Align Block Size。
-5. 按需要加入 Grammar Bitmask 和 Speculative Decode。
+1. Add+RMSNorm、Dropout+Add+RMSNorm、Gated RMSNorm 和 L2Norm。
+2. Cross Entropy 前向/反向，再根据显存收益和接口需求选定 FLCE 或 CCE 主路径。
+3. Token Permute/Unpermute，与现有 Grouped GEMM 串联形成单卡 MoE 前向。
+4. 按目标模型需求增加 Causal Conv1D 前向和必要的状态更新。
 
-验收标准：覆盖 Prefill、单 Token Decode、多 Token Decode、变长 Batch、非连续 Page Table 和 Cache 边界；性能测试分别报告 Host 时间、NPU 时间和同步方式。
+验收标准：
 
-### 阶段四：专用模型与高性能后端
+- 融合与非融合路径在同一数学定义下对齐，明确 residual、dropout RNG 和原位语义。
+- Loss 覆盖 reduction、ignore_index、标签边界、词表尾块和梯度缩放；FLCE/CCE 通过显存峰值及耗时对照证明收益。
+- MoE 覆盖空专家、单专家、变长专家 Token 数、重复路由、权重合并和 Unpermute 顺序。
+- 先完成单卡可复现闭环，再考虑通信与专家并行。
+
+### 阶段三：通用推理路径（P2）
+
+范围：
+
+1. Varlen Prefill/Decode Attention。
+2. KV Cache 的写入、读取和 Page Table 索引。
+3. TopK/TopP、Sampler，以及必要的 Logits Processor。
+4. Q/K RoPE 与 KV Cache Update 的融合；按实际收益评估 Grouped GEMM 变体。
+
+验收标准：
+
+- 明确 Prefill、单 Token Decode、多 Token Decode 的接口差异和 Cache 生命周期。
+- 覆盖变长 Batch、页边界、重复/无效索引、不同 Cache Block Size 和原位更新约束。
+- 采样覆盖温度、TopK、TopP、随机数种子、并列值和索引 dtype。
+- 通过公共 API 测量，并将 Kernel 延迟与端到端推理收益分开报告。
+
+### 阶段四：模型专用与高性能后端（P3/P4）
 
 范围：
 
 1. Lightning Indexer、Sparse Shared-KV Attention、Sparse MLA。
-2. GDN/KDA、Sinkhorn、mHC、Engram。
-3. FP8/FP4 GEMM 和量化 Attention。
-4. DeepEP、MC2 通信融合。
-5. 对热点算子增加 TileLang、AscendC 或 CATLASS 实现。
+2. GDN/KDA、Chunk Gated Delta Rule、Sinkhorn、mHC、Engram。
+3. FP8/FP4 等量化 GEMM、量化 Attention 和融合量化路径。
+4. 多卡 Dispatch/Combine、通信融合，以及热点算子的 TileLang、Ascend C 或 CATLASS 实现。
 
-验收标准：先明确目标模型和硬件，再建立对应后端；Ascend 950 专用代码不得在 Ascend910 上静默执行或回退为未经验证的实现。
+验收标准：
 
-## 6. 不建议近期移植的内容
+- 先指定目标模型、芯片、软件栈和工作负载，再决定是否投入；不要为了扩大算子数量移植孤立模块。
+- 线性注意力按完整前向、反向、变长序列和 Decode State 验收，不能由单个 Chunk Kernel 的通过推导模型可用。
+- 量化实现必须明确数据格式、Scale 粒度/布局、累加类型、反量化位置和误差界限。
+- 多卡实现必须记录 HCCL/互联能力、Rank 布局、通信拓扑和同步要求。
 
-1. **重复的普通 GEMM、RMSNorm、RoPE 前向**：当前已有实现，应优先补变体和反向。
-2. **仅封装官方 API 的算子包**：可复用接口和测试，但不增加独立 Kernel 能力。
-3. **Ascend 950 专用 DeepEP、TileKernels、DeepGEMM-Ascend 代码**：当前 Ascend910 与 CANN 9.1.0 不满足其已声明的验证环境。
-4. **MC2 通信融合**：依赖 HCCL、通信域和多卡拓扑，应在本地单卡算子稳定后单独立项。
-5. **一次性引入整个 vLLM、SGLang 或 FLA 框架**：会引入大量全局注册、设备探测和模型依赖，不符合当前仓库保持后端可选的设计。
-6. **未明确 Scale 布局的量化 GEMM**：FP8/FP4、MXFP8、W4A8 的格式和芯片约束不同，不能只移植数学外壳。
+## 6. 不建议近期移植或直接合入的内容
+
+1. **重复实现已有前向算子**：GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU 和 RoPE 已有前向接口。除非有明确的 API 缺口或可复现的收益，不应再引入语义相同的第二套实现；优先补反向和测试。
+2. **只有框架 API 包装的代码**：可用于确认接口、边界语义和性能基线，但不能将包装层计为独立设备 Kernel。
+3. **未验证目标环境的设备专用实现**：不能仅根据仓库名称或 README 判断支持 Ascend 910/950。逐项核对上游安装说明、源码中的架构分支、编译目标、CANN 依赖和 CI 设备。
+4. **一开始引入完整推理/训练框架**：vLLM、SGLang、FLA 等可作为算法与集成参考；只有在明确需要时才抽取最小 Kernel、测试和适配层，避免引入全局注册、设备探测和模型依赖。
+5. **没有格式契约的量化算子**：FP8/FP4、MXFP8、W4A8 等命名并不能说明 Scale、分组和累加语义相同；格式未对齐前不移植性能代码。
+6. **过早引入多卡通信**：先证明单卡算子正确性和端到端收益，再评估 HCCL、通信域、拓扑及目标设备互联能力。
+7. **未经许可证审查复制上游代码**：许可证缺失或不允许兼容使用时，只参考公开算法和接口，不复制实现。
 
 ## 7. 单个算子的移植流程
 
@@ -212,23 +276,19 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 
 ## 8. 近期建议清单
 
-下一批实现建议固定为以下八项，避免同时引入过多模型专用依赖：
+第一批工作应聚焦当前已有 API 的训练闭环，避免同时新增大量不相关算子：
 
-1. L2Norm 前向/反向。
-2. RMSNorm 反向。
-3. Add+RMSNorm 前向/反向。
-4. SwiGLU 反向。
-5. Clipped SwiGLU 前向/反向。
-6. RoPE 反向和 Partial RoPE。
-7. Cross Entropy，随后实现 FLCE/CCE。
-8. MoE Token Permute/Unpermute。
+1. RMSNorm backward 与梯度测试。
+2. SwiGLU backward 与梯度测试。
+3. RoPE backward，覆盖 half-split 和 interleaved。
+4. GEMM / Grouped GEMM 的 autograd 包装与梯度验证。
+5. 设计 FlashAttention backward 的保存策略和独立参考；实现可拆为单独批次。
 
-完成上述算子后，仓库将具备较完整的通用训练基础，再分别推进本地 MoE、推理 KV Cache 和稀疏 Attention 三条路径。
-
+以上完成并稳定后，再开始 Add+RMSNorm、Cross Entropy/FLCE 和 Token Permute/Unpermute。L2Norm、Clipped SwiGLU 等属于新增能力，应排在补齐现有公开 API 之后，除非有明确的目标模型需求。
 
 ## 9. 与当前仓库实现对齐的决策规则
 
-本路线图是候选池，不代表所有条目都已进入仓库、可在当前设备运行或已完成性能验证。合并实现前，应先以当前分支的代码和测试为准，按以下顺序决策：
+本路线图是候选池，不代表所有条目都已进入仓库、可在当前设备运行或已完成性能验证。当前实际实现清单以 README 和 operator_references.md 为准；合并实现前，按以下顺序决策：
 
 1. **先补现有实现的缺口，再增加新算子**：对已有前向 Kernel，优先补 backward、autograd、边界测试和 API 稳定性；不要仅因上游实现更快就复制一份同功能 Kernel。
 2. **以端到端调用链排序**：算子优先级不仅看单 Kernel 性能，还看能否连接现有模块。例如本地 MoE 的 Permute/Unpermute 应与 Grouped GEMM 一起验收，而不是只测孤立的重排。
@@ -281,23 +341,24 @@ FLCE 和 CCE 不应重复维护两套通用实现。先比较接口、显存和�
 - **上游状态维护**：候选项状态建议使用“待调研 / 已选型 / 实现中 / 已验证 / 暂缓”，并记录负责人、验证设备和最近复核日期。已验证只对记录的环境成立。
 - **链接有效性**：GitHub/GitCode 文件路径可能随上游重构失效。进入开发前确认链接仍指向对应实现，并更新为稳定的文件路径或 commit permalink。
 
-## 13. 推荐的近期执行顺序（可交付切片）
+## 13. 可交付批次与 Definition of Done
 
-为把第 8 节候选清单转化为可审查的开发任务，建议按依赖关系拆分为以下小批次：
-
-| 批次 | 交付内容 | 依赖/退出条件 |
+| 批次 | 建议交付 | 进入下一批次的条件 |
 | --- | --- | --- |
-| A. 训练基础补齐 | RMSNorm backward、SwiGLU backward、RoPE backward | 前向接口稳定；FP32 参考与梯度测试可复用 |
-| B. 融合归一化 | Add+RMSNorm、L2Norm | 明确 residual 输出和原位语义；独立与融合路径结果一致 |
-| C. 激活与位置变体 | Clipped SwiGLU、Partial RoPE | 属性/布局契约固定；覆盖非整块和部分旋转维度 |
-| D. Loss 主路径 | Cross Entropy → FLCE/CCE 选型 | 明确 ignore_index、loss reduction、梯度缩放；避免重复维护 |
-| E. 本地 MoE 数据路径 | Token Permute/Unpermute | 与 Grouped GEMM 串联通过；空专家及重复 Token 测试通过 |
+| A. 现有算子梯度 | RMSNorm、SwiGLU、RoPE backward | 独立梯度参考通过；公开 API 和不支持情形有文档 |
+| B. 矩阵算子训练封装 | GEMM、Grouped GEMM autograd | 输入/权重梯度正确；分组边界及空分组通过 |
+| C. Attention 训练 | FlashAttention backward | dQ/dK/dV 正确；保存中间量和显存开销有记录 |
+| D. 训练常用融合 | Add+RMSNorm、L2Norm、Cross Entropy | 数学定义、原位语义、ignore_index/reduction 等接口冻结 |
+| E. 本地 MoE | Token Permute/Unpermute + Grouped GEMM | 单卡端到端前向通过；路由重复、空专家和权重合并通过 |
+| F. 推理与模型专用路径 | KV Cache、Sampler、Varlen、稀疏/线性 Attention | 指定目标模型和设备；有可重复的端到端验证 |
 
-每个批次的完成定义（Definition of Done）：
+每个批次的完成定义：
 
-- 公开 API、输入约束和不支持情形有文档说明；
-- 单测、梯度测试和最小集成测试通过；
-- 新增代码遵循仓库编码规范，格式/静态检查通过；
-- 至少一组目标 NPU benchmark 有可复现记录，未测试的环境明确标注；
-- PR 描述说明上游来源、许可证、接口变化、验证命令和已知限制。
+- **来源可追溯**：记录上游仓库、文件路径、固定 Commit、许可证和本地改动。
+- **接口可审查**：写清输入/输出 Shape、Dtype、Layout、设备要求、原位行为、错误输入和兼容范围。
+- **正确性可复现**：提供独立参考、测试命令、测试矩阵、容差依据及实际运行环境。
+- **性能可比较**：记录基线、Shape、Dtype、设备、CANN、框架和后端版本、预热/迭代次数、同步方式及中位数/波动。
+- **集成可使用**：公共接口、导入行为、可选依赖、最小示例和相关文档同步更新。
+- **状态不夸大**：没有在目标设备上运行的测试标记为未验证；静态检查通过不等于 Kernel 正确或性能达标。
 
+PR 描述至少包含：改动范围、上游来源与许可证、接口变化、运行过的命令、测试设备和软件版本、未覆盖的情形及已知限制。
