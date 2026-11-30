@@ -44,6 +44,25 @@ python -m ascendkernel.cli doctor
 
 该命令检查 Python、Torch、torch_npu、Triton、TileLang、CATLASS 和 CANN 的可见性，并在可用时列出 NPU 设备。
 
+## 已实现算子
+
+Triton-Ascend 后端提供 GEMM、Grouped GEMM、FlashAttention、RMSNorm、SwiGLU 和 RoPE 前向算子：
+
+```python
+from ascendkernel.triton import (
+    flash_attention,
+    gemm,
+    grouped_gemm,
+    rms_norm,
+    rotary_position_embedding,
+    swiglu,
+)
+
+output = gemm(left_npu, right_npu)
+```
+
+输入契约、昇腾官方文档、DeepSeek 开源实现链接及测试方法见[核心算子参考](docs/developer_reference/operator_references.md)。训练与推理基础设施的可移植算子清单和实施顺序见[算子移植规划](docs/developer_reference/portable_operator_roadmap.md)。
+
 ## 开发规范
 
 完整规范见 [开发指南](docs/developer_reference/contribution_guide.md) 和 [编码规范](.agent/skills/code-review/coding-style.md)。

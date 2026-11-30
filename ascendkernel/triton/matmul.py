@@ -1,0 +1,261 @@
+"""Dense and M-axis grouped matrix multiplication for Ascend NPUs."""
+
+try:
+    import torch
+    import triton
+    import triton.language as tl
+except ImportError as import_error:
+    torch = None
+    triton = None
+    tl = None
+    IMPORT_ERROR = import_error
+else:
+    IMPORT_ERROR = None
+
+
+SUPPORTED_DTYPES = ("float16", "bfloat16", "float32")
+
+
+def require_backend() -> None:
+    if IMPORT_ERROR is not None:
+        raise RuntimeError(
+            "Triton kernels require torch and an Ascend-compatible Triton installation"
+        ) from IMPORT_ERROR
+
+
+def validate_matmul_inputs(left: "torch.Tensor", right: "torch.Tensor") -> None:
+    if left.ndim != 2 or right.ndim != 2:
+        raise ValueError("left and right must both be 2D tensors")
+    if left.shape[1] != right.shape[0]:
+        raise ValueError("left.shape[1] must equal right.shape[0]")
+    if min(left.shape[0], left.shape[1], right.shape[1]) == 0:
+        raise ValueError("matrix dimensions must be non-empty")
+    if (
+        left.dtype != right.dtype
+        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
+    ):
+        raise ValueError(
+            "inputs must have the same dtype: float16, bfloat16, or float32"
+        )
+    if left.device.type != "npu" or right.device != left.device:
+        raise ValueError("inputs must be on the same Ascend NPU")
+    if not left.is_contiguous() or not right.is_contiguous():
+        raise ValueError("inputs must be contiguous")
+
+
+if triton is not None:
+
+    @triton.jit
+    def gemm_kernel(
+        left_pointer,
+        right_pointer,
+        output_pointer,
+        row_count: tl.constexpr,
+        column_count: tl.constexpr,
+        reduction_size: tl.constexpr,
+        left_row_stride: tl.constexpr,
+        right_row_stride: tl.constexpr,
+        output_row_stride: tl.constexpr,
+        BLOCK_ROWS: tl.constexpr,
+        BLOCK_COLUMNS: tl.constexpr,
+        BLOCK_REDUCTION: tl.constexpr,
+    ):
+        tile_id = tl.program_id(0)
+        row_tile_count = tl.cdiv(row_count, BLOCK_ROWS)
+        row_tile_id = tile_id % row_tile_count
+        column_tile_id = tile_id // row_tile_count
+        row_indices = row_tile_id * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+        column_indices = column_tile_id * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+        reduction_indices = tl.arange(0, BLOCK_REDUCTION)
+        accumulator = tl.zeros((BLOCK_ROWS, BLOCK_COLUMNS), dtype=tl.float32)
+        for reduction_start in range(0, reduction_size, BLOCK_REDUCTION):
+            current_reduction = reduction_start + reduction_indices
+            left = tl.load(
+                left_pointer
+                + row_indices[:, None] * left_row_stride
+                + current_reduction[None, :],
+                mask=(row_indices[:, None] < row_count)
+                & (current_reduction[None, :] < reduction_size),
+                other=0.0,
+            )
+            right = tl.load(
+                right_pointer
+                + current_reduction[:, None] * right_row_stride
+                + column_indices[None, :],
+                mask=(current_reduction[:, None] < reduction_size)
+                & (column_indices[None, :] < column_count),
+                other=0.0,
+            )
+            accumulator = tl.dot(left, right, accumulator)
+        output_mask = (row_indices[:, None] < row_count) & (
+            column_indices[None, :] < column_count
+        )
+        tl.store(
+            output_pointer
+            + row_indices[:, None] * output_row_stride
+            + column_indices[None, :],
+            accumulator,
+            mask=output_mask,
+        )
+
+    @triton.jit
+    def grouped_gemm_kernel(
+        left_pointer,
+        right_pointer,
+        cumulative_rows_pointer,
+        output_pointer,
+        row_count: tl.constexpr,
+        column_count: tl.constexpr,
+        reduction_size: tl.constexpr,
+        left_row_stride: tl.constexpr,
+        right_group_stride: tl.constexpr,
+        right_row_stride: tl.constexpr,
+        output_row_stride: tl.constexpr,
+        row_tile_count: tl.constexpr,
+        BLOCK_ROWS: tl.constexpr,
+        BLOCK_COLUMNS: tl.constexpr,
+        BLOCK_REDUCTION: tl.constexpr,
+    ):
+        tile_id = tl.program_id(0)
+        group_index = tl.program_id(1)
+        row_tile_id = tile_id % row_tile_count
+        column_tile_id = tile_id // row_tile_count
+        group_start = tl.load(cumulative_rows_pointer + group_index)
+        group_end = tl.load(cumulative_rows_pointer + group_index + 1)
+        row_indices = group_start + row_tile_id * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+        column_indices = column_tile_id * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+        if row_tile_id * BLOCK_ROWS < group_end - group_start:
+            reduction_indices = tl.arange(0, BLOCK_REDUCTION)
+            accumulator = tl.zeros((BLOCK_ROWS, BLOCK_COLUMNS), dtype=tl.float32)
+            group_right_pointer = right_pointer + group_index * right_group_stride
+            for reduction_start in range(0, reduction_size, BLOCK_REDUCTION):
+                current_reduction = reduction_start + reduction_indices
+                left = tl.load(
+                    left_pointer
+                    + row_indices[:, None] * left_row_stride
+                    + current_reduction[None, :],
+                    mask=(row_indices[:, None] < group_end)
+                    & (current_reduction[None, :] < reduction_size),
+                    other=0.0,
+                )
+                right = tl.load(
+                    group_right_pointer
+                    + current_reduction[:, None] * right_row_stride
+                    + column_indices[None, :],
+                    mask=(current_reduction[:, None] < reduction_size)
+                    & (column_indices[None, :] < column_count),
+                    other=0.0,
+                )
+                accumulator = tl.dot(left, right, accumulator)
+            output_mask = (row_indices[:, None] < group_end) & (
+                column_indices[None, :] < column_count
+            )
+            tl.store(
+                output_pointer
+                + row_indices[:, None] * output_row_stride
+                + column_indices[None, :],
+                accumulator,
+                mask=output_mask,
+            )
+
+
+def gemm(left: "torch.Tensor", right: "torch.Tensor") -> "torch.Tensor":
+    """Return left @ right for contiguous 2D NPU tensors without mutating inputs.
+
+    FP16, BF16, and FP32 inputs share one dtype and accumulate in FP32.
+    """
+    require_backend()
+    validate_matmul_inputs(left, right)
+    row_count, reduction_size = left.shape
+    column_count = right.shape[1]
+    output = torch.empty(
+        (row_count, column_count), dtype=left.dtype, device=left.device
+    )
+    grid = (triton.cdiv(row_count, 32) * triton.cdiv(column_count, 64),)
+    gemm_kernel[grid](
+        left,
+        right,
+        output,
+        row_count,
+        column_count,
+        reduction_size,
+        left.stride(0),
+        right.stride(0),
+        output.stride(0),
+        BLOCK_ROWS=32,
+        BLOCK_COLUMNS=64,
+        BLOCK_REDUCTION=32,
+    )
+    return output
+
+
+def grouped_gemm(
+    left: "torch.Tensor",
+    right: "torch.Tensor",
+    group_row_counts: "torch.Tensor",
+) -> "torch.Tensor":
+    """Multiply packed M-axis groups by per-group weights using FP32 accumulation.
+
+    left is [total_rows, K], right is [groups, K, N], and group_row_counts is
+    an int64 CPU or NPU tensor of length groups. The output is [total_rows, N].
+    """
+    require_backend()
+    if left.ndim != 2 or right.ndim != 3:
+        raise ValueError("left must be 2D and right must be 3D")
+    if left.shape[1] != right.shape[1]:
+        raise ValueError("left.shape[1] must equal right.shape[1]")
+    if min(left.shape[0], left.shape[1], right.shape[0], right.shape[2]) == 0:
+        raise ValueError("matrix dimensions and group count must be non-empty")
+    if group_row_counts.ndim != 1 or group_row_counts.shape[0] != right.shape[0]:
+        raise ValueError("group_row_counts must be 1D with one entry per group")
+    if group_row_counts.dtype != torch.int64:
+        raise ValueError("group_row_counts must have dtype int64")
+    if (
+        left.dtype != right.dtype
+        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
+    ):
+        raise ValueError(
+            "left and right must share float16, bfloat16, or float32 dtype"
+        )
+    if left.device.type != "npu" or right.device != left.device:
+        raise ValueError("left and right must be on the same Ascend NPU")
+    if not left.is_contiguous() or not right.is_contiguous():
+        raise ValueError("left and right must be contiguous")
+    if not group_row_counts.is_contiguous():
+        raise ValueError("group_row_counts must be contiguous")
+
+    counts = group_row_counts.cpu()
+    if torch.any(counts < 0):
+        raise ValueError("group_row_counts entries must be non-negative")
+    if int(counts.sum()) != left.shape[0]:
+        raise ValueError("group_row_counts must sum to left.shape[0]")
+    cumulative_rows = torch.zeros(
+        right.shape[0] + 1, dtype=torch.int64, device=left.device
+    )
+    cumulative_rows[1:] = counts.to(left.device).cumsum(0)
+    output = torch.empty(
+        (left.shape[0], right.shape[2]), dtype=left.dtype, device=left.device
+    )
+    row_tile_count = triton.cdiv(left.shape[0], 32)
+    grid = (
+        row_tile_count * triton.cdiv(right.shape[2], 64),
+        right.shape[0],
+    )
+    grouped_gemm_kernel[grid](
+        left,
+        right,
+        cumulative_rows,
+        output,
+        left.shape[0],
+        right.shape[2],
+        left.shape[1],
+        left.stride(0),
+        right.stride(0),
+        right.stride(1),
+        output.stride(0),
+        row_tile_count,
+        BLOCK_ROWS=32,
+        BLOCK_COLUMNS=64,
+        BLOCK_REDUCTION=32,
+    )
+    return output
