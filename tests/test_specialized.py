@@ -14,6 +14,7 @@ from ascendkernel.triton import (
     mhc_pre_sinkhorn_premix,
     sinkhorn,
     solve_tril,
+    varlen_gated_delta_rule,
 )
 
 pytestmark = [
@@ -80,13 +81,59 @@ def test_gated_delta_rule_forward_and_backward() -> None:
     assert_close(actual_gradient, expected_gradient, tolerance=1e-3)
 
 
+def test_varlen_gated_delta_rule_states_and_gradient() -> None:
+    query = random_tensor((5, 1, 2), torch.float32, 525).requires_grad_()
+    key = random_tensor((5, 1, 2), torch.float32, 526)
+    value = random_tensor((5, 2, 3), torch.float32, 527)
+    decay = torch.nn.functional.logsigmoid(random_tensor((5, 2), torch.float32, 528))
+    beta = torch.sigmoid(random_tensor((5, 2), torch.float32, 529))
+    initial_states = random_tensor((3, 2, 2, 3), torch.float32, 530)
+    actual, final_states = varlen_gated_delta_rule(
+        query,
+        key,
+        value,
+        decay,
+        beta,
+        torch.tensor([0, 2, 2, 5], device="npu"),
+        initial_states,
+        chunk_size=2,
+    )
+    expected_parts = []
+    expected_states = []
+    for batch_index, (start, end) in enumerate(((0, 2), (2, 2), (2, 5))):
+        state = initial_states[batch_index].clone()
+        outputs = []
+        for sequence_index in range(start, end):
+            state = state * torch.exp(decay[sequence_index]).view(2, 1, 1)
+            update = key[sequence_index, 0].unsqueeze(-1)
+            update = update * value[sequence_index].unsqueeze(-2)
+            state = state + beta[sequence_index].view(2, 1, 1) * update
+            output = query[sequence_index, 0].unsqueeze(-2) @ state
+            outputs.append(output.squeeze(-2) * 2**-0.5)
+        if outputs:
+            expected_parts.append(torch.stack(outputs))
+        expected_states.append(state)
+    expected = torch.cat(expected_parts)
+    assert_close(actual, expected, tolerance=1e-4)
+    assert_close(final_states, torch.stack(expected_states), tolerance=1e-4)
+    gradient = random_tensor(actual.shape, actual.dtype, 531)
+    actual_gradient = torch.autograd.grad(actual, query, gradient)[0]
+    expected_gradient = torch.autograd.grad(expected, query, gradient)[0]
+    assert_close(actual_gradient, expected_gradient, tolerance=1e-3)
+
+
 def test_sinkhorn_rows_columns_and_gradient() -> None:
     logits = random_tensor((3, 4), torch.float32, 515).requires_grad_()
     actual = sinkhorn(logits, iterations=200)
     assert_close(actual.sum(-2), torch.full((4,), 0.75, device="npu"), tolerance=1e-3)
     assert_close(actual.sum(-1), torch.ones(3, device="npu"), tolerance=1e-3)
     reference = logits.detach().clone().requires_grad_()
-    expected = sinkhorn(reference, iterations=200)
+    expected = torch.softmax(reference, dim=-1) + 1e-6
+    expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
+    for _ in range(199):
+        expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
+        expected = expected / expected.sum(dim=-2, keepdim=True).clamp(min=1e-6)
+    expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
     gradient = random_tensor(actual.shape, actual.dtype, 516)
     actual_gradient = torch.autograd.grad((actual * gradient).sum(), logits)[0]
     expected_gradient = torch.autograd.grad((expected * gradient).sum(), reference)[0]
@@ -123,10 +170,25 @@ def test_mhc_pre_post() -> None:
     assert_close(post, expected_post, tolerance=1e-4)
     assert_close(combine, comb, tolerance=1e-4)
     assert_close(pre, expected_pre, tolerance=1e-4)
-    output = mhc_post(collapsed, hidden_states, post, combine)
-    mixed = (comb.unsqueeze(-1) * hidden_states.unsqueeze(-2)).sum(-3)
+    collapsed = collapsed.detach().requires_grad_()
+    residual = hidden_states.detach().requires_grad_()
+    post = post.detach().requires_grad_()
+    combine = combine.detach().requires_grad_()
+    output = mhc_post(collapsed, residual, post, combine)
+    mixed = (combine.unsqueeze(-1) * residual.unsqueeze(-2)).sum(-3)
     expected_output = post.unsqueeze(-1) * collapsed.unsqueeze(-2) + mixed
     assert_close(output, expected_output, tolerance=1e-4)
+    post_gradient = random_tensor(output.shape, output.dtype, 524)
+    actual_gradients = torch.autograd.grad(
+        output, (collapsed, residual, post, combine), post_gradient
+    )
+    expected_gradients = torch.autograd.grad(
+        expected_output, (collapsed, residual, post, combine), post_gradient
+    )
+    for actual_gradient, expected_gradient in zip(
+        actual_gradients, expected_gradients, strict=True
+    ):
+        assert_close(actual_gradient, expected_gradient, tolerance=1e-4)
 
 
 def test_engram_gate() -> None:

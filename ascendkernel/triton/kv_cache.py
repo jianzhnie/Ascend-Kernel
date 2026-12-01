@@ -178,3 +178,39 @@ def dsa_decode(
         key_cache, value_cache, block_table, cache_seqlens
     )
     return sparse_shared_kv_attention(query, key, value, indices, scale=scale)
+
+
+def quantized_dsa_decode(
+    query: torch.Tensor,
+    quantized_key_cache: torch.Tensor,
+    key_scale: torch.Tensor,
+    quantized_value_cache: torch.Tensor,
+    value_scale: torch.Tensor,
+    block_table: torch.Tensor,
+    cache_sequence_lengths: torch.Tensor,
+    indices: torch.Tensor,
+    scale: float | None = None,
+) -> torch.Tensor:
+    """Decode sparse attention from per-head INT8 paged KV caches."""
+    require_backend()
+    if (
+        quantized_key_cache.dtype != torch.int8
+        or quantized_value_cache.dtype != torch.int8
+    ):
+        raise ValueError("quantized KV caches must use int8")
+    key_cache, value_cache = dequantize_paged_kv_cache(
+        quantized_key_cache,
+        key_scale,
+        quantized_value_cache,
+        value_scale,
+        query.dtype,
+    )
+    return dsa_decode(
+        query,
+        key_cache,
+        value_cache,
+        block_table,
+        cache_sequence_lengths,
+        indices,
+        scale,
+    )

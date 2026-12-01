@@ -6,7 +6,14 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.triton import add_rms_norm, l2_norm, layer_norm, rms_norm, softmax
+from ascendkernel.triton import (
+    add_rms_norm,
+    l2_norm,
+    layer_norm,
+    rms_norm,
+    rms_norm_without_weight,
+    softmax,
+)
 
 pytestmark = [
     pytest.mark.npu,
@@ -94,6 +101,19 @@ def test_rms_norm_forward_and_backward(dtype: torch.dtype) -> None:
         (hidden_states, weight),
         (reference_states, reference_weight),
     )
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_rms_norm_without_weight_forward_and_backward(dtype: torch.dtype) -> None:
+    hidden_states = random_tensor((3, 5, 67), dtype, 109).requires_grad_()
+    reference_states = hidden_states.detach().clone().requires_grad_()
+    states_float = reference_states.float()
+    expected = states_float * torch.rsqrt(
+        states_float.square().mean(-1, keepdim=True) + 1e-5
+    )
+    actual = rms_norm_without_weight(hidden_states, epsilon=1e-5)
+    assert_close(actual, expected)
+    compare_gradients(actual, expected, (hidden_states,), (reference_states,))
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])

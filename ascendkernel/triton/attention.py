@@ -382,34 +382,37 @@ if triton is not None:
                 .permute(0, 2, 1)
                 .contiguous()
             )
-            grad_query = torch.empty_like(query)
-            attention_query_backward_kernel[
-                (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
-            ](
-                query,
-                key,
-                value,
-                grad_output,
-                log_sum_exp,
-                delta,
-                grad_query,
-                grad_output
-                if context.attention_mask is None
-                else context.attention_mask,
-                query.shape[1],
-                key.shape[1],
-                query.shape[3],
-                value.shape[3],
-                query.shape[2],
-                key.shape[2],
-                context.scale,
-                HAS_ATTENTION_MASK=context.attention_mask is not None,
-                IS_CAUSAL=context.is_causal,
-                BLOCK_QUERIES=32,
-                BLOCK_KEYS=32,
-                BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
-                BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
-            )
+            if key.shape[1] == 1:
+                grad_query = torch.zeros_like(query)
+            else:
+                grad_query = torch.empty_like(query)
+                attention_query_backward_kernel[
+                    (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
+                ](
+                    query,
+                    key,
+                    value,
+                    grad_output,
+                    log_sum_exp,
+                    delta,
+                    grad_query,
+                    grad_output
+                    if context.attention_mask is None
+                    else context.attention_mask,
+                    query.shape[1],
+                    key.shape[1],
+                    query.shape[3],
+                    value.shape[3],
+                    query.shape[2],
+                    key.shape[2],
+                    context.scale,
+                    HAS_ATTENTION_MASK=context.attention_mask is not None,
+                    IS_CAUSAL=context.is_causal,
+                    BLOCK_QUERIES=32,
+                    BLOCK_KEYS=32,
+                    BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
+                    BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
+                )
             grad_key = torch.zeros_like(key)
             grad_value = torch.zeros_like(value)
             query_groups = query.shape[2] // key.shape[2]

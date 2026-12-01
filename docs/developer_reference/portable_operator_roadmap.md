@@ -10,15 +10,15 @@
 
 | 维度 | 当前状态 | 仓库依据 |
 | --- | --- | --- |
-| 已公开的 Ascend 接口 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积、推理、稀疏 Attention、线性注意力、专用模型及量化共 77 个公开名称 | README、ascendkernel/triton/__init__.py |
+| 已公开的 Ascend 接口 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积、推理、稀疏 Attention、线性注意力、专用模型及量化共 85 个公开名称 | README、ascendkernel/triton/__init__.py |
 | Triton 实现文件 | 矩阵计算、Attention、归一化、激活、RoPE、Loss、MoE、卷积和推理等模块 | ascendkernel/triton/ |
 | TileLang / CATLASS | TileLang 提供单行 FP32 RMSNorm，CATLASS 提供 FP32 GEMM 参考 Kernel；当前环境均未编译验证 | ascendkernel/tilelang/、ascendkernel/catlass/ |
 | 反向传播 | 公开训练接口均支持 autograd；FlashAttention dQ 使用 Triton 分块反向，dK/dV 采用按 Head 的 FP32 重算基线 | 各 Triton 实现模块 |
-| 正确性测试 | 107 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度、推理及边界布局 | tests/ |
-| 性能基准 | 提供六个基础接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
-| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，107 项单卡测试通过；双卡 HCCL 测试通过 | tests/、examples/、docs/developer_reference/ |
+| 正确性测试 | 120 个参数化用例，覆盖 FP16、BF16、FP32、前向、梯度、推理及边界布局 | tests/ |
+| 性能基准 | 提供十一个基础与专用接口的基准入口；默认预热 10 次、迭代 30 次，逐次同步并报告中位耗时 | benchmarks/triton_kernels.py |
+| 设备验证记录 | Ascend910、CANN 9.1.0、torch/torch_npu 2.14.0、Triton-Ascend 3.2.0，120 项单卡测试通过；双卡 HCCL 测试通过 | tests/、examples/、docs/developer_reference/ |
 
-测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 107 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
+测试文件在模块级使用 pytest.importorskip 检查 torch、triton、torch_npu，并将测试标记为 NPU 测试；没有可用 NPU 时会跳过。上述 120 项结果来自该明确环境的实际运行，不能推导为其他芯片或软件栈也已通过。
 
 现有测试覆盖矩阵非整块和空分组、GQA/MQA Attention 及 dQ/dK/dV、归一化和 GLU 梯度、RoPE 布局及旋转表梯度、Loss Reduction 和 Ignore Index、MoE 重排与推理布局、Causal Conv1D、Packed Varlen、采样、量化、Paged KV Cache、稀疏和线性 Attention。完整模型端到端回归与生产调度仍未覆盖。
 

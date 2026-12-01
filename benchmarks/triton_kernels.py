@@ -1,4 +1,4 @@
-"""Reproducible NPU benchmarks for the six public Triton kernels."""
+"""Reproducible NPU benchmarks for public Triton kernels."""
 
 import argparse
 import statistics
@@ -9,11 +9,16 @@ import torch
 import torch_npu
 
 from ascendkernel.triton import (
+    chunk_cross_entropy,
     flash_attention,
     gemm,
     grouped_gemm,
+    lightning_indexer_score,
+    mhc_post,
     rms_norm,
     rotary_position_embedding,
+    sinkhorn,
+    sparse_mla,
     swiglu,
 )
 
@@ -124,6 +129,113 @@ def create_operations(name: str, dtype: torch.dtype) -> tuple[Operation, Operati
             result.numel()
 
         return lambda: rotary_position_embedding(hidden_states, cosine, sine), reference
+    if name == "chunk_cross_entropy":
+        hidden_states = torch.randn(
+            (1024, 512), device="npu", dtype=dtype, generator=generator
+        )
+        weight = torch.randn(
+            (16384, 512), device="npu", dtype=dtype, generator=generator
+        )
+        labels = torch.randint(0, 16384, (1024,), device="npu")
+
+        def reference() -> None:
+            logits = hidden_states.float() @ weight.float().t()
+            torch.nn.functional.cross_entropy(logits, labels)
+
+        return (
+            lambda: chunk_cross_entropy(
+                hidden_states,
+                weight,
+                labels,
+                row_chunk_size=256,
+                vocabulary_tile_size=4096,
+            ),
+            reference,
+        )
+    if name == "lightning_indexer":
+        query = torch.randn(
+            (4, 512, 16, 64), device="npu", dtype=dtype, generator=generator
+        )
+        keys = torch.randn(
+            (4, 2048, 64), device="npu", dtype=dtype, generator=generator
+        )
+        weights = torch.randn(
+            (4, 512, 16), device="npu", dtype=dtype, generator=generator
+        )
+
+        def reference() -> None:
+            scores = torch.einsum("bshd,bpd->bhsp", query.float(), keys.float())
+            output = scores.clamp(min=0) * weights.float().permute(0, 2, 1).unsqueeze(
+                -1
+            )
+            output.sum(1).numel()
+
+        return lambda: lightning_indexer_score(query, keys, weights), reference
+    if name == "sinkhorn":
+        logits = torch.randn(
+            (1024, 16, 16), device="npu", dtype=dtype, generator=generator
+        )
+
+        def reference() -> None:
+            normalized = torch.softmax(logits.float(), dim=-1) + 1e-6
+            normalized = normalized / normalized.sum(-1, keepdim=True).clamp(min=1e-6)
+            for _ in range(19):
+                normalized = normalized / normalized.sum(-1, keepdim=True).clamp(
+                    min=1e-6
+                )
+                normalized = normalized / normalized.sum(-2, keepdim=True).clamp(
+                    min=1e-6
+                )
+            (normalized / normalized.sum(-1, keepdim=True).clamp(min=1e-6)).numel()
+
+        return lambda: sinkhorn(logits), reference
+    if name == "mhc_post":
+        hidden_states = torch.randn(
+            (64, 16, 256), device="npu", dtype=dtype, generator=generator
+        )
+        residual = torch.randn(
+            (64, 16, 4, 256), device="npu", dtype=dtype, generator=generator
+        )
+        post = torch.randn((64, 16, 4), device="npu", dtype=dtype, generator=generator)
+        combine = torch.randn(
+            (64, 16, 4, 4), device="npu", dtype=dtype, generator=generator
+        )
+
+        def reference() -> None:
+            mixed = (
+                combine.float().unsqueeze(-1) * residual.float().unsqueeze(-2)
+            ).sum(-3)
+            output = post.float().unsqueeze(-1) * hidden_states.float().unsqueeze(-2)
+            (output + mixed).numel()
+
+        return lambda: mhc_post(hidden_states, residual, post, combine), reference
+    if name == "sparse_mla":
+        query = torch.randn(
+            (4, 128, 8, 64), device="npu", dtype=dtype, generator=generator
+        )
+        key = torch.randn(
+            (4, 512, 1, 64), device="npu", dtype=dtype, generator=generator
+        )
+        value = torch.randn_like(key)
+        indices = torch.randint(0, 512, (4, 128, 64), device="npu")
+
+        def reference() -> None:
+            gather_indices = indices.reshape(4, -1).unsqueeze(-1).expand(-1, -1, 64)
+            selected_key = (
+                key[:, :, 0].gather(1, gather_indices).reshape(4, 128, 64, 64)
+            )
+            selected_value = (
+                value[:, :, 0].gather(1, gather_indices).reshape(4, 128, 64, 64)
+            )
+            scores = torch.einsum(
+                "bshd,bspd->bhsp", query.float(), selected_key.float()
+            )
+            probabilities = torch.softmax(scores * 64**-0.5, -1)
+            torch.einsum(
+                "bhsp,bspd->bshd", probabilities, selected_value.float()
+            ).numel()
+
+        return lambda: sparse_mla(query, key, value, indices), reference
     raise ValueError(f"unknown kernel: {name}")
 
 
@@ -138,6 +250,11 @@ def main() -> None:
             "rms_norm",
             "swiglu",
             "rope",
+            "chunk_cross_entropy",
+            "lightning_indexer",
+            "sinkhorn",
+            "mhc_post",
+            "sparse_mla",
         ),
     )
     parser.add_argument("--dtype", choices=("float16", "bfloat16"), default="bfloat16")

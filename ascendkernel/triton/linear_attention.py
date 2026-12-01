@@ -116,6 +116,73 @@ def chunk_o(
     return torch.stack(outputs, dim=1).to(query.dtype)
 
 
+def varlen_gated_delta_rule(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    decay: torch.Tensor,
+    beta: torch.Tensor,
+    cumulative_sequence_lengths: torch.Tensor,
+    initial_states: torch.Tensor | None = None,
+    scale: float | None = None,
+    chunk_size: int = 64,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Evaluate packed GDN/KDA sequences and return each final recurrent state."""
+    require_backend()
+    if query.ndim != 3 or key.shape != query.shape or value.ndim != 3:
+        raise ValueError("query, key, and value must be packed TND tensors")
+    if cumulative_sequence_lengths.ndim != 1:
+        raise ValueError("cumulative_sequence_lengths must be one-dimensional")
+    if cumulative_sequence_lengths.dtype != torch.int64:
+        raise ValueError("cumulative_sequence_lengths must use int64")
+    offsets = cumulative_sequence_lengths.cpu().tolist()
+    if len(offsets) < 2 or offsets[0] != 0 or offsets[-1] != query.shape[0]:
+        raise ValueError("cumulative lengths must start at zero and cover all tokens")
+    batch_size = len(offsets) - 1
+    if initial_states is not None and initial_states.shape != (
+        batch_size,
+        value.shape[1],
+        key.shape[-1],
+        value.shape[-1],
+    ):
+        raise ValueError("initial_states must be [B,HV,K,V]")
+    outputs = []
+    final_states = []
+    for batch_index, (sequence_start, sequence_end) in enumerate(
+        zip(offsets[:-1], offsets[1:], strict=True)
+    ):
+        if sequence_end < sequence_start:
+            raise ValueError("cumulative lengths must be monotonically increasing")
+        initial_state = (
+            None if initial_states is None else initial_states[batch_index].unsqueeze(0)
+        )
+        if sequence_end == sequence_start:
+            state = torch.zeros(
+                (value.shape[1], key.shape[-1], value.shape[-1]),
+                dtype=torch.float32,
+                device=query.device,
+            )
+            final_states.append(state if initial_state is None else initial_state[0])
+            continue
+        output, state = chunk_gated_delta_rule(
+            query[sequence_start:sequence_end].unsqueeze(0),
+            key[sequence_start:sequence_end].unsqueeze(0),
+            value[sequence_start:sequence_end].unsqueeze(0),
+            decay[sequence_start:sequence_end].unsqueeze(0),
+            beta[sequence_start:sequence_end].unsqueeze(0),
+            scale,
+            initial_state,
+            chunk_size,
+        )
+        outputs.append(output[0])
+        final_states.append(state[0])
+    if outputs:
+        packed_output = torch.cat(outputs)
+    else:
+        packed_output = query.new_zeros((0, value.shape[1], value.shape[-1]))
+    return packed_output, torch.stack(final_states)
+
+
 def gla_recurrence(
     query: torch.Tensor,
     key: torch.Tensor,

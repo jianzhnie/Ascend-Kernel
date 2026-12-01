@@ -11,6 +11,7 @@ from ascendkernel.triton import (
     dsa_decode,
     dsa_prefill,
     quantize_paged_kv_cache,
+    quantized_dsa_decode,
     read_paged_kv_cache,
     write_paged_kv_cache,
 )
@@ -88,3 +89,28 @@ def test_dsa_prefill_and_decode() -> None:
         indices,
     )
     assert_close(actual, expected)
+    quantized_key, key_scale, quantized_value, value_scale = quantize_paged_kv_cache(
+        key_cache, value_cache
+    )
+    quantized_actual = quantized_dsa_decode(
+        query,
+        quantized_key,
+        key_scale,
+        quantized_value,
+        value_scale,
+        torch.tensor([[1, 0]], device="npu"),
+        torch.tensor([4], device="npu"),
+        indices,
+    )
+    dequantized_key, dequantized_value = dequantize_paged_kv_cache(
+        quantized_key, key_scale, quantized_value, value_scale, query.dtype
+    )
+    quantized_expected = dsa_decode(
+        query,
+        dequantized_key,
+        dequantized_value,
+        torch.tensor([[1, 0]], device="npu"),
+        torch.tensor([4], device="npu"),
+        indices,
+    )
+    assert_close(quantized_actual, quantized_expected)

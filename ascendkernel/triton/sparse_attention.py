@@ -82,13 +82,75 @@ if triton is not None:
         )
 
 
+if triton is not None:
+
+    class LightningIndexerFunction(torch.autograd.Function):
+        @staticmethod
+        def forward(
+            context: torch.autograd.function.FunctionCtx,
+            query: torch.Tensor,
+            pool_keys: torch.Tensor,
+            weights: torch.Tensor,
+            scale: float | None,
+        ) -> torch.Tensor:
+            scale = query.shape[-1] ** -0.5 if scale is None else scale
+            output = torch.empty(
+                (query.shape[0], query.shape[1], pool_keys.shape[1]),
+                dtype=torch.float32,
+                device=query.device,
+            )
+            lightning_indexer_kernel[
+                (
+                    triton.cdiv(query.shape[1], 16),
+                    triton.cdiv(pool_keys.shape[1], 32),
+                    query.shape[0],
+                )
+            ](
+                query,
+                pool_keys,
+                weights,
+                output,
+                query.shape[1],
+                pool_keys.shape[1],
+                query.shape[2],
+                query.shape[3],
+                scale,
+                BLOCK_SEQUENCE=16,
+                BLOCK_POOL=32,
+            )
+            context.save_for_backward(query, pool_keys, weights)
+            context.scale = scale
+            return output
+
+        @staticmethod
+        def backward(
+            context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None]:
+            query, pool_keys, weights = context.saved_tensors
+            scores = torch.einsum("bshd,bpd->bhsp", query.float(), pool_keys.float())
+            grad_scores = grad_output.float().unsqueeze(1)
+            grad_scores = grad_scores * weights.float().permute(0, 2, 1).unsqueeze(-1)
+            grad_scores = grad_scores * (scores > 0) * context.scale
+            grad_query = torch.einsum("bhsp,bpd->bshd", grad_scores, pool_keys.float())
+            grad_keys = torch.einsum("bhsp,bshd->bpd", grad_scores, query.float())
+            grad_weights = grad_output.float().unsqueeze(1)
+            grad_weights = grad_weights * scores.clamp(min=0) * context.scale
+            grad_weights = grad_weights.sum(-1).permute(0, 2, 1)
+            return (
+                grad_query.to(query.dtype),
+                grad_keys.to(pool_keys.dtype),
+                grad_weights.to(weights.dtype),
+                None,
+            )
+
+
 def lightning_indexer_score(
     query: torch.Tensor,
     pool_keys: torch.Tensor,
     weights: torch.Tensor,
     scale: float | None = None,
 ) -> torch.Tensor:
-    """Compute weighted ReLU QK scores without a per-head score tensor."""
+    """Compute weighted ReLU QK scores with query, key, and weight gradients."""
     require_backend()
     validate_vector_input(query)
     validate_vector_input(pool_keys)
@@ -101,32 +163,9 @@ def lightning_indexer_score(
         raise ValueError("pool_keys must match query batch and head dimension")
     if query.shape[-1] != triton.next_power_of_2(query.shape[-1]):
         raise ValueError("head dimension must be a power of two")
-    scale = query.shape[-1] ** -0.5 if scale is None else scale
-    output = torch.empty(
-        (query.shape[0], query.shape[1], pool_keys.shape[1]),
-        dtype=torch.float32,
-        device=query.device,
-    )
-    lightning_indexer_kernel[
-        (
-            triton.cdiv(query.shape[1], 16),
-            triton.cdiv(pool_keys.shape[1], 32),
-            query.shape[0],
-        )
-    ](
-        query,
-        pool_keys,
-        weights,
-        output,
-        query.shape[1],
-        pool_keys.shape[1],
-        query.shape[2],
-        query.shape[3],
-        scale,
-        BLOCK_SEQUENCE=16,
-        BLOCK_POOL=32,
-    )
-    return output
+    if query.dtype != pool_keys.dtype or query.dtype != weights.dtype:
+        raise ValueError("query, pool_keys, and weights must share dtype")
+    return LightningIndexerFunction.apply(query, pool_keys, weights, scale)
 
 
 def sparse_shared_kv_attention(
@@ -147,8 +186,12 @@ def sparse_shared_kv_attention(
     validate_vector_input(value)
     if query.ndim != 4 or key.ndim != 4 or value.ndim != 4:
         raise ValueError("query, key, and value must be BSHD tensors")
-    if indices.ndim != 3 or tuple(indices.shape[:2]) != tuple(query.shape[:2]):
-        raise ValueError("indices must have shape [B,S,P]")
+    if (
+        indices.ndim != 3
+        or tuple(indices.shape[:2]) != tuple(query.shape[:2])
+        or indices.shape[-1] == 0
+    ):
+        raise ValueError("indices must have non-empty shape [B,S,P]")
     if indices.dtype != torch.int64 or indices.device != query.device:
         raise ValueError("indices must be int64 and on the query NPU")
     if key.shape[0] != query.shape[0] or key.shape[:3] != value.shape[:3]:
@@ -192,6 +235,67 @@ def sparse_shared_kv_attention(
         output,
         torch.zeros_like(output),
     )
+    return output
+
+
+def varlen_sparse_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    indices: torch.Tensor,
+    cumulative_query_lengths: torch.Tensor,
+    cumulative_key_lengths: torch.Tensor,
+    scale: float | None = None,
+) -> torch.Tensor:
+    """Apply sparse attention to packed TND sequences with local KV indices.
+
+    Each query row has its own index vector. Negative indices are masked, and
+    empty query sequences produce no rows. Inputs remain unmodified.
+    """
+    require_backend()
+    if query.ndim != 3 or key.ndim != 3 or value.ndim != 3:
+        raise ValueError("query, key, and value must be packed TND tensors")
+    if indices.ndim != 2 or indices.shape[0] != query.shape[0]:
+        raise ValueError("indices must be [total_query_tokens,P]")
+    cumulative_arrays = (cumulative_query_lengths, cumulative_key_lengths)
+    if any(
+        array.ndim != 1 or array.dtype != torch.int64 for array in cumulative_arrays
+    ):
+        raise ValueError("cumulative lengths must be one-dimensional int64 tensors")
+    if (
+        cumulative_query_lengths.numel() != cumulative_key_lengths.numel()
+        or cumulative_query_lengths.numel() < 2
+    ):
+        raise ValueError("cumulative lengths must contain the same batch boundaries")
+    query_offsets = cumulative_query_lengths.cpu().tolist()
+    key_offsets = cumulative_key_lengths.cpu().tolist()
+    if query_offsets[0] != 0 or key_offsets[0] != 0:
+        raise ValueError("cumulative lengths must start at zero")
+    if query_offsets[-1] != query.shape[0] or key_offsets[-1] != key.shape[0]:
+        raise ValueError("last cumulative lengths must equal packed token counts")
+    output = torch.zeros(
+        (query.shape[0], query.shape[1], value.shape[-1]),
+        dtype=query.dtype,
+        device=query.device,
+    )
+    for batch_index in range(len(query_offsets) - 1):
+        query_start, query_end = query_offsets[batch_index : batch_index + 2]
+        key_start, key_end = key_offsets[batch_index : batch_index + 2]
+        if query_end < query_start or key_end < key_start:
+            raise ValueError("cumulative lengths must be monotonically increasing")
+        if query_end == query_start:
+            continue
+        if key_end == key_start:
+            if (indices[query_start:query_end] >= 0).any():
+                raise ValueError("an empty KV sequence requires all indices masked")
+            continue
+        output[query_start:query_end] = sparse_shared_kv_attention(
+            query[query_start:query_end].unsqueeze(0),
+            key[key_start:key_end].unsqueeze(0),
+            value[key_start:key_end].unsqueeze(0),
+            indices[query_start:query_end].unsqueeze(0),
+            scale,
+        )[0]
     return output
 
 

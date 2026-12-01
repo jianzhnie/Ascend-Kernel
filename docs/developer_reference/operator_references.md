@@ -10,12 +10,15 @@
 | Grouped GEMM | `grouped_gemm(left, right, group_row_counts)` | 打包 `[sum(M),K]`、`[G,K,N]` 和 int64 每组行数，支持空分组 |
 | FlashAttention | `flash_attention(query, key, value, scale, is_causal)` | BSHD，FP32 在线 Softmax，支持 MHA/GQA/MQA、独立 V 维度和右对齐 Decode 因果掩码 |
 | RMSNorm | `rms_norm(hidden_states, weight, epsilon)` | 对最后一维归一化，FP32 中间计算，支持输入和权重梯度 |
+| 无权重 RMSNorm | `rms_norm_without_weight(hidden_states, epsilon)` | 无学习缩放的前向与输入梯度 |
 | Add+RMSNorm | `add_rms_norm(hidden_states, residual, weight, epsilon)` | 返回归一化结果和新 Residual，支持双输出梯度 |
 | L2Norm | `l2_norm(hidden_states, epsilon)` | 按最后一维 L2 范数归一化，支持反向 |
 | SwiGLU | `swiglu(hidden_states)` | 最后一维依次存放 value、gate，计算 `value * silu(gate)`，支持反向 |
 | Clipped SwiGLU | `clipped_swiglu(hidden_states, limit, alpha, bias)` | Gate 上界截断、Value 双侧截断，支持反向 |
 | RoPE | `rotary_position_embedding(hidden_states, cosine, sine, interleaved, rotary_dimension)` | BSHD 和 `[S, rotary_dimension]` 旋转表，支持 half-split、interleaved、Partial RoPE 和反向 |
 | Q/K RoPE | `rotary_position_embedding_qk(query, key, cosine, sine, interleaved, rotary_dimension)` | 对 Q/K 应用同一旋转表，保留两者梯度 |
+| Inplace RoPE | `rotary_position_embedding_inplace(...)`、`rotary_position_embedding_qk_inplace(...)` | 原位修改并返回同一输入；训练输入须符合 PyTorch 原位自动微分约束 |
+| AdamW | `adamw_update(parameters, gradients, first_moments, second_moments, step, ...)` | 单 Kernel 原位更新参数和 FP32 状态，支持解耦权重衰减与 Maximize |
 
 | Dropout+Add+RMSNorm | `dropout_add_rms_norm(hidden_states, residual, weight, dropout_probability, epsilon)` | Dropout、Residual 和 RMSNorm 融合，保存 Mask 用于反向 |
 | Gated RMSNorm | `gated_rms_norm(hidden_states, gate, weight, epsilon)` | RMSNorm 后乘 SiLU Gate，支持反向 |
@@ -23,6 +26,7 @@
 | Softmax | `softmax(hidden_states)` | 最后一维 Softmax，支持反向 |
 | CrossEntropy | `cross_entropy(logits, labels, ignore_index, reduction)` | 支持 Ignore Index 及 none/mean/sum |
 | FLCE | `fused_linear_cross_entropy(hidden_states, weight, labels, vocabulary_tile_size, ignore_index, reduction)` | 词表分块计算，避免完整 Logits 常驻 |
+| CCE | `chunk_cross_entropy(hidden_states, weight, labels, row_chunk_size, vocabulary_tile_size, ignore_index, reduction)` | 行与词表二级分块，前后向共享 FLCE 数值路径 |
 | MoE Permute | `moe_token_permute(hidden_states, topk_indices, num_experts)` | 返回专家重排、排序索引和每组行数 |
 | MoE Unpermute | `moe_token_unpermute(permuted_states, sorted_indices, topk, topk_weights)` | 恢复 Token 顺序并按路由权重合并 |
 | Causal Conv1D | `causal_conv1d(hidden_states, weight, bias, residual, activate)` | BTD 深度因果卷积，支持输入、权重、Bias 和 Residual 梯度 |
@@ -80,4 +84,4 @@ python benchmarks/triton_kernels.py rope --dtype bfloat16
 
 ## 阶段四接口
 
-阶段四新增 Lightning Indexer、Sparse Shared-KV/MLA、GDN/KDA、Sinkhorn/mHC、Engram、INT8/FP8/FP4 和 HCCL 接口。FP8/FP4 当前为浮点量化参考路径；TileLang 与 CATLASS 后端尚未编译验证。接口、验证结果和限制见[阶段交付记录](stage_four_delivery.md)。
+阶段四新增 Lightning Indexer 前向及梯度、Sparse Shared-KV/MLA、Packed Varlen Sparse Attention、INT8 Paged DSA Decode、GDN/KDA、Sinkhorn/mHC、Engram、INT8/FP8/FP4 和 HCCL 接口。FP8/FP4 当前为浮点量化参考路径；TileLang 与 CATLASS 后端尚未编译验证。接口、验证结果和限制见[阶段交付记录](stage_four_delivery.md)。

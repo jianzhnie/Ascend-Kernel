@@ -363,6 +363,20 @@ def rms_norm(
     return RMSNormFunction.apply(hidden_states, weight, epsilon)
 
 
+def rms_norm_without_weight(
+    hidden_states: torch.Tensor, epsilon: float = 1e-6
+) -> torch.Tensor:
+    """Normalize the last dimension without a learned scale."""
+    require_backend()
+    validate_vector_input(hidden_states)
+    if epsilon < 0:
+        raise ValueError("epsilon must be non-negative")
+    weight = torch.ones(
+        hidden_states.shape[-1], dtype=hidden_states.dtype, device=hidden_states.device
+    )
+    return RMSNormFunction.apply(hidden_states, weight, epsilon)
+
+
 def add_rms_norm(
     hidden_states: torch.Tensor,
     residual: torch.Tensor,

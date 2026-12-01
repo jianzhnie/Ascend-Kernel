@@ -27,7 +27,7 @@
 
 ### 2.2 阶段二：通用训练与本地 MoE
 
-已实现 LayerNorm、Softmax、Dropout+Add+RMSNorm、Gated RMSNorm、CrossEntropy、词表分块 FLCE、MoE Permute/Unpermute、Causal Conv1D 和 Decode State Update。GEMM、Grouped GEMM、FlashAttention 已接入 autograd。
+已实现 LayerNorm、Softmax、RMSNorm、无权重 RMSNorm、Dropout+Add+RMSNorm、Gated RMSNorm、CrossEntropy、词表分块 FLCE、行×词表二级分块 CCE、MoE Permute/Unpermute、Causal Conv1D、Decode State Update 和融合 AdamW 状态更新。RoPE 同时提供 Out-of-place 与 Inplace 接口。GEMM、Grouped GEMM、FlashAttention 已接入 autograd。
 
 主要来源：
 
@@ -50,17 +50,18 @@ MoE Gather 使用 NPU 原生 `index_select`。FlashAttention 的 dQ 已改为 Tr
 
 | 类别 | 已实现接口 | 状态 |
 | --- | --- | --- |
-| Lightning Indexer | `lightning_indexer_score`、`build_sparse_indices` | 已验证 |
-| Sparse Attention | `sparse_shared_kv_attention`、`sparse_mla`、`dsa_prefill`、`dsa_decode` | 已验证，支持有效/无效索引、逐 Query 调度及梯度 |
+| Lightning Indexer | `lightning_indexer_score`、`build_sparse_indices` | Triton 前向及 dQ/dK/dWeight 已验证 |
+| Sparse Attention | `sparse_shared_kv_attention`、`sparse_mla`、`varlen_sparse_attention`、`dsa_prefill`、`dsa_decode`、`quantized_dsa_decode` | 已验证局部变长索引、无效索引、逐 Query 调度、梯度及 INT8 Paged Decode |
 | Paged KV Cache | `read_paged_kv_cache`、`write_paged_kv_cache`、`paged_attention` | 已验证非连续页和有效长度 |
 | Quantized KV Cache | `quantize_paged_kv_cache`、`dequantize_paged_kv_cache` | INT8 已验证 |
-| GDN/KDA | `chunk_local_cumsum`、`solve_tril`、`chunk_gated_delta_rule`、`kda_recurrence` | 已验证的直接循环基线，未实现 Chunk 融合 |
+| GDN/KDA | `chunk_local_cumsum`、`solve_tril`、`chunk_gated_delta_rule`、`kda_recurrence`、`varlen_gated_delta_rule` | 向量化分块 State 更新、空序列和跨调用初始/最终 State 已验证，未实现 FLA 单 Kernel 融合 |
 | Linear Attention | `chunk_scaled_dot_kkt`、`wy_fast`、`chunk_delta_h`、`chunk_o`、`gla_recurrence`、`retention_recurrence`、`rwkv_time_mix` | 已验证的组件和循环基线 |
-| mHC | `sinkhorn`、`mhc_pre_sinkhorn_premix`、`mhc_post` | 已验证 |
+| mHC | `sinkhorn`、`mhc_pre_sinkhorn_premix`、`mhc_post` | Sinkhorn 小矩阵和 mHC Post 使用 Triton 前向，反向及全部输入梯度已验证 |
 | Engram | `engram_gate` | 已验证，RMSNorm 和 signed-root gate |
 | INT8 | `quantize_int8`、`int8_gemm` | 原生 NPU 量化矩阵乘已验证 |
 | FP8/FP4 | `quantize_fp8`、`quantize_fp4`、`fp8_gemm`、`fp4_gemm`、`quantized_flash_attention` | 浮点量化—反量化参考路径，不声明低精度硬件加速 |
 | HCCL | AllReduce、AllGather、ReduceScatter、AllToAll | 双卡已验证 |
+| 通信与 GEMM | `all_reduce_gemm_overlap` | 独立 HCCL Stream 分块重叠前向已实现；当前设备被其他任务占满，尚未完成运行验证 |
 | TileLang | 单行 FP32 RMSNorm | 代码已提供，当前环境缺少 TileLang，未编译验证 |
 | CATLASS | FP32 GEMM 参考 Kernel | 代码已提供，当前环境缺少 CATLASS，未编译验证 |
 
@@ -88,7 +89,7 @@ MoE Gather 使用 NPU 原生 `index_select`。FlashAttention 的 dQ 已改为 Tr
 
 | 范围 | 结果 |
 | --- | --- |
-| 全量单卡测试 | **107 项通过** |
+| 全量单卡测试 | **120 项通过** |
 | HCCL | 2 个 Rank 的 AllReduce、AllGather、ReduceScatter、AllToAll 全部通过 |
 | 示例 | 基础、阶段一、阶段二、阶段四示例可执行；分布式示例可执行 |
 
@@ -104,14 +105,26 @@ python examples/sparse_specialized.py
 torchrun --standalone --nnodes=1 --nproc-per-node=2 examples/hccl_collectives.py
 ```
 
+新增算子使用同一公共入口进行预热 3 次、迭代 10 次的前向测量，每次迭代后同步 NPU。结果为 BF16 中位耗时，仅用于识别当前实现的性能状态，不作为跨环境性能承诺。
+
+| 接口与 Shape | 当前实现 | PyTorch eager 参考 |
+| --- | ---: | ---: |
+| CCE：1024×512，词表 16384，行块 256、词表块 4096 | 6.519 ms | 0.447 ms |
+| Lightning Indexer：B=4、S=512、H=16、P=2048、D=64 | 19.945 ms | 2.034 ms |
+| Sinkhorn：1024 个 16×16 矩阵、20 次迭代 | 0.384 ms | 1.731 ms |
+| mHC Post：B=64、N=16、H=4、D=256 | 0.423 ms | 0.181 ms |
+| Sparse MLA：B=4、S=128、H=8、K=512、P=64、D=64 | 3.410 ms | 0.525 ms |
+
+Sinkhorn 在当前 Shape 下体现融合收益；其余路径尚未达到 eager 基线，不能标记为性能验收通过。
+
 ## 4. 交付标准核对
 
 | 标准 | 当前证据 | 状态 |
 | --- | --- | --- |
 | 来源可追溯 | 路线图和本文包含上游文件链接；实现时仍需在 PR 中固定 Commit | 部分完成 |
 | 接口可审查 | 公共函数明确 Shape、Dtype、Layout、设备和原位约束 | 已完成当前接口 |
-| 正确性可复现 | 独立 PyTorch 参考、107 项单卡测试、双卡测试和示例命令 | 已完成当前范围 |
-| 性能可比较 | 六个基础算子提供带预热、同步和中位数统计的基准脚本 | 阶段四性能尚未验收 |
+| 正确性可复现 | 独立 PyTorch 参考、120 项单卡测试、双卡测试和示例命令 | 已完成当前范围 |
+| 性能可比较 | 十一个公共接口提供带预热、同步和中位数统计的基准；新增五项已记录 eager 对照 | 仅 Sinkhorn 当前 Shape 有收益，其余新增路径待优化 |
 | 集成可使用 | 统一公开导入、四个单卡示例和一个分布式示例 | 已完成 |
 | 状态不夸大 | FP8/FP4、TileLang、CATLASS、Chunk 融合分别标明参考或未验证 | 已完成 |
 | 许可证 | 保留源文件版权要求，复制代码前需复核具体文件许可证和 NOTICE | 合入前必查 |
@@ -120,10 +133,10 @@ torchrun --standalone --nnodes=1 --nproc-per-node=2 examples/hccl_collectives.py
 
 1. **性能**：阶段四多数专用算子采用直接循环或原生张量组合，尚未完成 Triton/TileLang/CATLASS 融合、自动调优和性能对比。
 2. **量化**：当前 FP8/FP4 为浮点参考语义，不是 DeepGEMM 级别的低精度 Cube 计算；INT8 路径已使用原生量化矩阵乘。
-3. **稀疏 Attention**：已支持无效索引、Paged/INT8 Cache 和 DSA 基础调度，但尚未实现 DeepSeek 完整 DSA 元数据流水线、量化稀疏 Cache 或生产级调度优化。
-4. **GDN/KDA**：直接循环和组件用于验证数学定义，未实现 FLA 的 Chunk 融合反向或上下文并行。
-5. **后端**：TileLang 和 CATLASS 当前未安装，相关代码未编译、未运行，不计入 107 项通过结果。
-6. **多卡**：当前验证为 HCCL 原生集合通信，不是 DeepEP-Ascend 的 UBMEM/URMA 实现，也未覆盖多节点和大规模 MoE。
+3. **稀疏 Attention**：已支持无效索引、Packed Varlen、Paged/INT8 Cache 和 DSA 基础调度，但尚未实现 DeepSeek 完整 DSA 元数据流水线、融合量化稀疏 Decode 或生产级调度优化。
+4. **GDN/KDA**：已完成向量化分块和 Packed Varlen State，但仍有时间步循环，未实现 FLA 的单 Kernel Chunk 融合反向或上下文并行。
+5. **后端**：TileLang 和 CATLASS 当前未安装，相关代码未编译、未运行，不计入 120 项通过结果。
+6. **多卡**：此前已验证 HCCL 原生集合通信；新增 AllReduce+GEMM 分块重叠因其他 Python 进程占满 8 卡而未能运行。当前不包含 DeepEP-Ascend 的 UBMEM/URMA、多节点或大规模 MoE 验证。
 7. **模型回归**：尚未把专用算子接入完整 DeepSeek、GDN 或 KDA 模型，不能由单算子通过推导端到端模型可用。
 8. **交付元数据**：后续 PR 应补充固定上游 Commit、许可证复核、代表性 Shape 的性能数据、显存峰值和波动统计。
 

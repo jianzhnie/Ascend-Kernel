@@ -192,8 +192,12 @@ if triton is not None:
             sine: torch.Tensor,
             interleaved: bool,
             rotary_dimension: int,
+            inplace: bool = False,
         ) -> torch.Tensor:
-            output = torch.empty_like(hidden_states)
+            original_states = hidden_states.clone() if inplace else hidden_states
+            output = hidden_states if inplace else torch.empty_like(hidden_states)
+            if inplace:
+                context.mark_dirty(hidden_states)
             rotary_position_embedding_kernel[
                 (hidden_states.numel() // hidden_states.shape[-1],)
             ](
@@ -211,7 +215,7 @@ if triton is not None:
                     max(1, hidden_states.shape[-1] - rotary_dimension)
                 ),
             )
-            context.save_for_backward(hidden_states, cosine, sine)
+            context.save_for_backward(original_states, cosine, sine)
             context.interleaved = interleaved
             context.rotary_dimension = rotary_dimension
             return output
@@ -219,7 +223,7 @@ if triton is not None:
         @staticmethod
         def backward(
             context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
-        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None, None]:
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, None, None, None]:
             hidden_states, cosine, sine = context.saved_tensors
             grad_input = torch.empty_like(hidden_states)
             grad_cosine = torch.zeros_like(cosine, dtype=torch.float32)
@@ -266,21 +270,16 @@ if triton is not None:
                 grad_sine.to(sine.dtype),
                 None,
                 None,
+                None,
             )
 
 
-def rotary_position_embedding(
+def validate_rope_input(
     hidden_states: torch.Tensor,
     cosine: torch.Tensor,
     sine: torch.Tensor,
-    interleaved: bool = False,
-    rotary_dimension: int | None = None,
-) -> torch.Tensor:
-    """Apply RoPE to [B, S, H, D], optionally rotating only a leading subspace.
-
-    cosine and sine are [S, rotary_dimension] tables. Half-split tables repeat
-    their first half; interleaved tables repeat every value in adjacent pairs.
-    """
+    rotary_dimension: int | None,
+) -> int:
     require_backend()
     validate_attention_tensor(hidden_states, "hidden_states")
     head_dimension = hidden_states.shape[-1]
@@ -301,8 +300,38 @@ def rotary_position_embedding(
             raise ValueError("rotation tables must match the input dtype and NPU")
         if not table.is_contiguous():
             raise ValueError("rotation tables must be contiguous")
+    return rotary_dimension
+
+
+def rotary_position_embedding(
+    hidden_states: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
+    interleaved: bool = False,
+    rotary_dimension: int | None = None,
+) -> torch.Tensor:
+    """Apply out-of-place RoPE to BSHD input and preserve all gradients."""
+    rotary_dimension = validate_rope_input(
+        hidden_states, cosine, sine, rotary_dimension
+    )
     return RotaryPositionEmbeddingFunction.apply(
         hidden_states, cosine, sine, interleaved, rotary_dimension
+    )
+
+
+def rotary_position_embedding_inplace(
+    hidden_states: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
+    interleaved: bool = False,
+    rotary_dimension: int | None = None,
+) -> torch.Tensor:
+    """Rotate BSHD input in place and return the same tensor."""
+    rotary_dimension = validate_rope_input(
+        hidden_states, cosine, sine, rotary_dimension
+    )
+    return RotaryPositionEmbeddingFunction.apply(
+        hidden_states, cosine, sine, interleaved, rotary_dimension, True
     )
 
 
@@ -327,5 +356,31 @@ def rotary_position_embedding_qk(
     )
     rotated_key = rotary_position_embedding(
         key, cosine, sine, interleaved, rotary_dimension
+    )
+    return rotated_query, rotated_key
+
+
+def rotary_position_embedding_qk_inplace(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    cosine: torch.Tensor,
+    sine: torch.Tensor,
+    interleaved: bool = False,
+    rotary_dimension: int | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Rotate query and key in place with one shared rotation table."""
+    if query.shape[:2] != key.shape[:2] or query.shape[-1] != key.shape[-1]:
+        raise ValueError(
+            "query and key must share batch, sequence, and head dimensions"
+        )
+    if query.dtype != key.dtype or query.device != key.device:
+        raise ValueError("query and key must have the same dtype and NPU")
+    rotary_dimension = validate_rope_input(query, cosine, sine, rotary_dimension)
+    validate_rope_input(key, cosine, sine, rotary_dimension)
+    rotated_query = RotaryPositionEmbeddingFunction.apply(
+        query, cosine, sine, interleaved, rotary_dimension, True
+    )
+    rotated_key = RotaryPositionEmbeddingFunction.apply(
+        key, cosine, sine, interleaved, rotary_dimension, True
     )
     return rotated_query, rotated_key

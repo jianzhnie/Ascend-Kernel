@@ -10,6 +10,7 @@ from ascendkernel.triton import (
     lightning_indexer_score,
     sparse_mla,
     sparse_shared_kv_attention,
+    varlen_sparse_attention,
 )
 
 pytestmark = [
@@ -35,15 +36,22 @@ def random_tensor(
 
 
 def test_lightning_indexer_score() -> None:
-    query = random_tensor((2, 5, 3, 16), torch.bfloat16, 501)
-    keys = random_tensor((2, 7, 16), torch.bfloat16, 502)
-    weights = random_tensor((2, 5, 3), torch.bfloat16, 503)
+    query = random_tensor((2, 5, 3, 16), torch.bfloat16, 501).requires_grad_()
+    keys = random_tensor((2, 7, 16), torch.bfloat16, 502).requires_grad_()
+    weights = random_tensor((2, 5, 3), torch.bfloat16, 503).requires_grad_()
     actual = lightning_indexer_score(query, keys, weights)
     expected = torch.zeros((2, 5, 7), device="npu")
     for head in range(3):
         scores = query[:, :, head].float() @ keys.float().transpose(-1, -2)
         expected += weights[:, :, head].unsqueeze(-1) * scores.clamp(min=0) * 16**-0.5
     assert_close(actual, expected)
+    gradient = random_tensor(actual.shape, torch.float32, 517)
+    actual_gradients = torch.autograd.grad(actual, (query, keys, weights), gradient)
+    expected_gradients = torch.autograd.grad(expected, (query, keys, weights), gradient)
+    for actual_gradient, expected_gradient in zip(
+        actual_gradients, expected_gradients, strict=True
+    ):
+        assert_close(actual_gradient, expected_gradient)
 
 
 def test_sparse_mla_forward_and_backward() -> None:
@@ -82,3 +90,42 @@ def test_sparse_invalid_indices_mask() -> None:
     assert_close(actual[0, 1:], torch.zeros_like(actual[0, 1:]))
     expected = sparse_shared_kv_attention(query[:, :1], key, value, indices[:, :1])
     assert_close(actual[:, :1], expected)
+
+
+def test_varlen_sparse_attention_local_indices() -> None:
+    query = random_tensor((5, 2, 8), torch.bfloat16, 609)
+    key = random_tensor((7, 1, 8), torch.bfloat16, 610)
+    value = random_tensor((7, 1, 8), torch.bfloat16, 611)
+    indices = torch.tensor([[0, 2], [3, -1], [1, 0], [-1, -1], [2, 1]], device="npu")
+    actual = varlen_sparse_attention(
+        query,
+        key,
+        value,
+        indices,
+        torch.tensor([0, 2, 5], device="npu"),
+        torch.tensor([0, 4, 7], device="npu"),
+    )
+    expected_parts = []
+    for query_part, key_part, value_part, index_part in (
+        (query[:2], key[:4], value[:4], indices[:2]),
+        (query[2:], key[4:], value[4:], indices[2:]),
+    ):
+        valid = index_part >= 0
+        safe_indices = index_part.clamp(min=0)
+        selected_key = key_part[:, 0].index_select(0, safe_indices.flatten())
+        selected_value = value_part[:, 0].index_select(0, safe_indices.flatten())
+        selected_key = selected_key.reshape(*index_part.shape, 8).float()
+        selected_value = selected_value.reshape(*index_part.shape, 8).float()
+        selected_key = selected_key.unsqueeze(0).expand(query_part.shape[1], -1, -1, -1)
+        selected_value = selected_value.unsqueeze(0).expand(
+            query_part.shape[1], -1, -1, -1
+        )
+        scores = query_part.float().permute(1, 0, 2).unsqueeze(-2)
+        scores = (scores @ selected_key.transpose(-1, -2)).squeeze(-2)
+        scores = scores * 8**-0.5
+        scores = scores.masked_fill(~valid.unsqueeze(0), float("-inf"))
+        probabilities = torch.softmax(scores, -1)
+        probabilities = torch.where(valid.unsqueeze(0), probabilities, 0.0)
+        expected_part = (probabilities.unsqueeze(-2) @ selected_value).squeeze(-2)
+        expected_parts.append(expected_part.permute(1, 0, 2))
+    assert_close(actual, torch.cat(expected_parts))

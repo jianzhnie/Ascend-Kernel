@@ -5,6 +5,7 @@ import torch
 from ascendkernel.distributed import (
     all_gather,
     all_reduce,
+    all_reduce_gemm_overlap,
     all_to_all,
     destroy_process_group,
     initialize_process_group,
@@ -31,6 +32,11 @@ def main() -> None:
     exchanged = all_to_all(hidden_states)
     expected_exchange = expected_gather[:, 0, :].reshape(world_size, 4)
     torch.testing.assert_close(exchanged, expected_exchange)
+    base_left = torch.arange(48, device="npu", dtype=torch.float32).reshape(6, 8) / 48
+    right = torch.randn((8, 4), device="npu")
+    overlapped = all_reduce_gemm_overlap(base_left * (rank + 1), right, chunk_count=3)
+    expected_gemm = base_left * sum(range(1, world_size + 1)) @ right
+    torch.testing.assert_close(overlapped, expected_gemm, rtol=1e-4, atol=1e-4)
     torch.npu.synchronize()
     if rank == 0:
         print(f"HCCL collectives passed on {world_size} ranks")

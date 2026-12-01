@@ -6,7 +6,12 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.triton import rotary_position_embedding, rotary_position_embedding_qk
+from ascendkernel.triton import (
+    rotary_position_embedding,
+    rotary_position_embedding_inplace,
+    rotary_position_embedding_qk,
+    rotary_position_embedding_qk_inplace,
+)
 
 pytestmark = [
     pytest.mark.npu,
@@ -111,6 +116,52 @@ def test_partial_rope_forward_and_backward(
         actual_gradients, expected_gradients, strict=True
     ):
         assert_close(actual_gradient, expected_gradient)
+
+
+@pytest.mark.parametrize("interleaved", [False, True])
+def test_inplace_rope_identity_and_gradients(interleaved: bool) -> None:
+    source_states = random_tensor((2, 7, 3, 36), torch.float32, 116).requires_grad_()
+    hidden_states = source_states * 1.0
+    original_states = hidden_states.detach().clone().requires_grad_()
+    cosine, sine = rotation_tables(7, 8, torch.float32, interleaved)
+    cosine = cosine.requires_grad_()
+    sine = sine.requires_grad_()
+    reference_cosine = cosine.detach().clone().requires_grad_()
+    reference_sine = sine.detach().clone().requires_grad_()
+    actual = rotary_position_embedding_inplace(
+        hidden_states, cosine, sine, interleaved, rotary_dimension=16
+    )
+    expected = rope_reference(
+        original_states, reference_cosine, reference_sine, interleaved
+    )
+    assert actual.data_ptr() == hidden_states.data_ptr()
+    assert_close(actual, expected)
+    gradient = random_tensor(actual.shape, actual.dtype, 117)
+    actual_gradients = torch.autograd.grad(
+        actual, (source_states, cosine, sine), gradient
+    )
+    expected_gradients = torch.autograd.grad(
+        expected, (original_states, reference_cosine, reference_sine), gradient
+    )
+    for actual_gradient, expected_gradient in zip(
+        actual_gradients, expected_gradients, strict=True
+    ):
+        assert_close(actual_gradient, expected_gradient)
+
+
+def test_inplace_qk_rope_identity() -> None:
+    query = random_tensor((1, 5, 2, 16), torch.bfloat16, 118)
+    key = random_tensor((1, 5, 1, 16), torch.bfloat16, 119)
+    expected_query = query.clone()
+    expected_key = key.clone()
+    cosine, sine = rotation_tables(5, 8, torch.bfloat16, False)
+    actual_query, actual_key = rotary_position_embedding_qk_inplace(
+        query, key, cosine, sine
+    )
+    assert actual_query.data_ptr() == query.data_ptr()
+    assert actual_key.data_ptr() == key.data_ptr()
+    assert_close(actual_query, rope_reference(expected_query, cosine, sine, False))
+    assert_close(actual_key, rope_reference(expected_key, cosine, sine, False))
 
 
 def test_qk_rope_forward_and_backward() -> None:

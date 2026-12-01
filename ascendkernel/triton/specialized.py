@@ -50,8 +50,9 @@ def chunk_gated_delta_rule(
     beta: torch.Tensor,
     scale: float | None = None,
     initial_state: torch.Tensor | None = None,
+    chunk_size: int = 64,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Evaluate the GDN recurrence directly with FP32 state updates.
+    """Evaluate the GDN recurrence in chunks with FP32 state updates.
 
     query and key are [B,T,H,K], value/decay/beta are [B,T,HV,(V)].
     The recurrent state is [B,HV,K,V].
@@ -75,6 +76,8 @@ def chunk_gated_delta_rule(
         raise ValueError("decay and beta must match [B,T,HV]")
     if decay.ndim not in (3, 4):
         raise ValueError("decay must be [B,T,HV] or [B,T,HV,K]")
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
     scale = key.shape[-1] ** -0.5 if scale is None else scale
     if initial_state is None:
         state = torch.zeros(
@@ -91,39 +94,34 @@ def chunk_gated_delta_rule(
         ):
             raise ValueError("initial_state has an incompatible shape")
         state = initial_state.float()
-    outputs = []
+    chunks = []
     query_groups = value_heads // query.shape[2]
-    for sequence_index in range(query.shape[1]):
-        updated_values = []
-        for value_head in range(value_heads):
-            query_head = value_head // query_groups
-            key_vector = key[:, sequence_index, query_head].float()
-            value_vector = value[:, sequence_index, value_head].float()
-            decay_values = torch.exp(decay[:, sequence_index, value_head])
+    value_to_query_heads = (
+        torch.arange(value_heads, device=query.device) // query_groups
+    )
+    for chunk_start in range(0, query.shape[1], chunk_size):
+        chunk_end = min(chunk_start + chunk_size, query.shape[1])
+        outputs = []
+        for sequence_index in range(chunk_start, chunk_end):
+            query_heads = value_to_query_heads
+            key_vectors = key[:, sequence_index, query_heads].float()
+            value_vectors = value[:, sequence_index].float()
+            decay_values = torch.exp(decay[:, sequence_index])
             if decay.ndim == 3:
-                decay_values = decay_values.view(-1, 1, 1)
+                decay_values = decay_values.unsqueeze(-1).unsqueeze(-1)
             else:
                 decay_values = decay_values.unsqueeze(-1)
-            head_state = state[:, value_head]
-            head_state = head_state * decay_values
-            outer_product = key_vector.unsqueeze(-1) * value_vector.unsqueeze(-2)
-            head_state = (
-                head_state
-                + beta[:, sequence_index, value_head].view(-1, 1, 1) * outer_product
+            state = state * decay_values
+            outer_product = key_vectors.unsqueeze(-1) * value_vectors.unsqueeze(-2)
+            state = (
+                state
+                + beta[:, sequence_index].view(-1, value_heads, 1, 1) * outer_product
             )
-            state = torch.cat(
-                (
-                    state[:, :value_head],
-                    head_state.unsqueeze(1),
-                    state[:, value_head + 1 :],
-                ),
-                dim=1,
-            )
-            query_vector = query[:, sequence_index, query_head].float()
-            output = (query_vector.unsqueeze(-2) @ head_state).squeeze(-2) * scale
-            updated_values.append(output)
-        outputs.append(torch.stack(updated_values, dim=1))
-    return torch.stack(outputs, dim=1).to(query.dtype), state
+            query_vectors = query[:, sequence_index, query_heads].float()
+            output = (query_vectors.unsqueeze(-2) @ state).squeeze(-2) * scale
+            outputs.append(output)
+        chunks.append(torch.stack(outputs, dim=1))
+    return torch.cat(chunks, dim=1).to(query.dtype), state
 
 
 def kda_recurrence(
@@ -134,6 +132,7 @@ def kda_recurrence(
     beta: torch.Tensor,
     scale: float | None = None,
     initial_state: torch.Tensor | None = None,
+    chunk_size: int = 64,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate KDA with per-key-channel decay [B,T,HV,K]."""
     require_backend()
@@ -141,88 +140,9 @@ def kda_recurrence(
         raise ValueError("decay must be [B,T,HV,K]")
     if decay.shape[2] != value.shape[2] or decay.shape[3] != key.shape[3]:
         raise ValueError("decay heads and channels must match KDA state")
-    return chunk_gated_delta_rule(query, key, value, decay, beta, scale, initial_state)
-
-
-def sinkhorn(
-    logits: torch.Tensor, iterations: int = 20, epsilon: float = 1e-6
-) -> torch.Tensor:
-    """Normalize a matrix with alternating row/column log-space iterations."""
-    require_backend()
-    validate_vector_input(logits)
-    if logits.ndim < 2:
-        raise ValueError("logits must have at least two dimensions")
-    if iterations <= 0:
-        raise ValueError("iterations must be positive")
-    normalized = torch.softmax(logits.float(), dim=-1) + epsilon
-    normalized = normalized / normalized.sum(dim=-1, keepdim=True).clamp(min=epsilon)
-    for _ in range(iterations - 1):
-        normalized = normalized / normalized.sum(dim=-1, keepdim=True).clamp(
-            min=epsilon
-        )
-        normalized = normalized / normalized.sum(dim=-2, keepdim=True).clamp(
-            min=epsilon
-        )
-    normalized = normalized / normalized.sum(dim=-1, keepdim=True).clamp(min=epsilon)
-    return normalized.to(logits.dtype)
-
-
-def mhc_pre_sinkhorn_premix(
-    hidden_states: torch.Tensor,
-    phi: torch.Tensor,
-    alpha: torch.Tensor,
-    bias: torch.Tensor,
-    premix: torch.Tensor,
-    hc_mult: int = 4,
-    iterations: int = 20,
-    hc_epsilon: float = 1e-6,
-    norm_epsilon: float = 1e-6,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute mHC coefficients and collapse the current stream with premix."""
-    require_backend()
-    if hc_mult <= 0:
-        raise ValueError("hc_mult must be positive")
-    flattened = hidden_states.flatten(-2).float()
-    inv_rms = torch.rsqrt(flattened.square().mean(-1, keepdim=True) + norm_epsilon)
-    mixes = torch.nn.functional.linear(flattened, phi.float()) * inv_rms
-    pre_weight, post_weight, combine_weight = mixes.split(
-        [hc_mult, hc_mult, hc_mult * hc_mult], dim=-1
+    return chunk_gated_delta_rule(
+        query, key, value, decay, beta, scale, initial_state, chunk_size
     )
-    pre_bias, post_bias, combine_bias = bias.float().split(
-        [hc_mult, hc_mult, hc_mult * hc_mult], dim=-1
-    )
-    pre_scale, post_scale, combine_scale = alpha.float().unbind(0)
-    pre = torch.sigmoid(pre_weight * pre_scale + pre_bias) + hc_epsilon
-    post = 2 * torch.sigmoid(post_weight * post_scale + post_bias)
-    combine_logits = combine_weight.view(*combine_weight.shape[:-1], hc_mult, hc_mult)
-    combine_logits = combine_logits * combine_scale + combine_bias.view(
-        hc_mult, hc_mult
-    )
-    combine = torch.softmax(combine_logits, dim=-1) + hc_epsilon
-    combine = combine / (combine.sum(dim=-2, keepdim=True) + hc_epsilon)
-    for _ in range(iterations - 1):
-        combine = combine / (combine.sum(dim=-1, keepdim=True) + hc_epsilon)
-        combine = combine / (combine.sum(dim=-2, keepdim=True) + hc_epsilon)
-    collapsed = (premix.float().unsqueeze(-1) * hidden_states.float()).sum(-2)
-    return (
-        collapsed.to(hidden_states.dtype),
-        post.to(hidden_states.dtype),
-        combine.to(hidden_states.dtype),
-        pre.to(hidden_states.dtype),
-    )
-
-
-def mhc_post(
-    hidden_states: torch.Tensor,
-    residual: torch.Tensor,
-    post: torch.Tensor,
-    combine: torch.Tensor,
-) -> torch.Tensor:
-    """Apply mHC output and residual mixtures with FP32 coefficients."""
-    require_backend()
-    mixed = (combine.float().unsqueeze(-1) * residual.float().unsqueeze(-2)).sum(-3)
-    output = post.float().unsqueeze(-1) * hidden_states.float().unsqueeze(-2) + mixed
-    return output.to(hidden_states.dtype)
 
 
 def engram_gate(

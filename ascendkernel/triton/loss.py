@@ -308,3 +308,47 @@ def fused_linear_cross_entropy(
         ignore_index,
         reduction,
     )
+
+
+def chunk_cross_entropy(
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    labels: torch.Tensor,
+    row_chunk_size: int = 1024,
+    vocabulary_tile_size: int = 4096,
+    ignore_index: int = -100,
+    reduction: Literal["none", "mean", "sum"] = "mean",
+) -> torch.Tensor:
+    """Compute cross entropy with independent row and vocabulary chunking.
+
+    Inputs are not modified. Only one row-chunk by vocabulary-tile logits matrix
+    is materialized at a time, and gradients retain the same chunking contract.
+    """
+    if row_chunk_size <= 0:
+        raise ValueError("row_chunk_size must be positive")
+    if hidden_states.ndim != 2 or labels.shape != (hidden_states.shape[0],):
+        raise ValueError("hidden_states must be [rows,D] with one label per row")
+    if reduction not in ("none", "mean", "sum"):
+        raise ValueError("reduction must be none, mean, or sum")
+    losses = [
+        fused_linear_cross_entropy(
+            hidden_states[row_start : row_start + row_chunk_size],
+            weight,
+            labels[row_start : row_start + row_chunk_size],
+            vocabulary_tile_size,
+            ignore_index,
+            "none",
+        )
+        for row_start in range(0, hidden_states.shape[0], row_chunk_size)
+    ]
+    if not losses:
+        if reduction == "none":
+            return hidden_states.new_empty((0,), dtype=torch.float32)
+        return (hidden_states.float().sum() + weight.float().sum()) * 0.0
+    output = torch.cat(losses) if len(losses) > 1 else losses[0]
+    if reduction == "none":
+        return output
+    if reduction == "sum":
+        return output.sum()
+    valid_count = (labels != ignore_index).sum().clamp(min=1)
+    return output.sum() / valid_count

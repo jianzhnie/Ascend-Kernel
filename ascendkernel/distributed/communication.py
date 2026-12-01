@@ -8,6 +8,8 @@ import torch
 import torch.distributed as distributed
 import torch_npu  # noqa: F401 - registers NPU tensors and the HCCL backend
 
+from ascendkernel.triton.matmul import gemm
+
 
 def initialize_process_group(rank: int, world_size: int, local_rank: int) -> None:
     """Initialize an HCCL process group from the environment."""
@@ -68,6 +70,47 @@ def all_to_all(hidden_states: torch.Tensor) -> torch.Tensor:
     output = torch.empty_like(hidden_states)
     distributed.all_to_all_single(output, hidden_states)
     return output
+
+
+@torch.no_grad()
+def all_reduce_gemm_overlap(
+    left: torch.Tensor, right: torch.Tensor, chunk_count: int = 2
+) -> torch.Tensor:
+    """Overlap sharded HCCL AllReduce with independent GEMM chunks.
+
+    This forward-only path uses a communication stream and FP32 GEMM accumulation.
+    Inputs are not modified, and the output is a newly concatenated tensor.
+    """
+    if not distributed.is_initialized():
+        raise RuntimeError("process group is not initialized")
+    if left.ndim != 2 or right.ndim != 2 or left.shape[1] != right.shape[0]:
+        raise ValueError("left and right must be compatible two-dimensional matrices")
+    if chunk_count <= 0 or left.shape[0] % chunk_count != 0:
+        raise ValueError("chunk_count must be positive and divide the left row count")
+    if left.device != right.device or left.dtype != right.dtype:
+        raise ValueError("left and right must share dtype and NPU")
+    if not left.is_contiguous() or not right.is_contiguous():
+        raise ValueError("left and right must be contiguous")
+    compute_stream = torch.npu.current_stream()
+    communication_stream = torch.npu.Stream()
+    input_ready = torch.npu.Event()
+    input_ready.record(compute_stream)
+    communication_stream.wait_event(input_ready)
+    shards = [shard.clone() for shard in left.chunk(chunk_count, dim=0)]
+    work_items = []
+    outputs = []
+    for chunk_index, shard in enumerate(shards):
+        with torch.npu.stream(communication_stream):
+            work = distributed.all_reduce(
+                shard, op=distributed.ReduceOp.SUM, async_op=True
+            )
+        work_items.append(work)
+        if chunk_index > 0:
+            work_items[chunk_index - 1].wait()
+            outputs.append(gemm(shards[chunk_index - 1], right))
+    work_items[-1].wait()
+    outputs.append(gemm(shards[-1], right))
+    return torch.cat(outputs, dim=0)
 
 
 def rank_environment() -> tuple[int, int, int]:

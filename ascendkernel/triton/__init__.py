@@ -41,6 +41,7 @@ from ascendkernel.triton.kv_cache import (
     dsa_prefill,
     paged_attention,
     quantize_paged_kv_cache,
+    quantized_dsa_decode,
     read_paged_kv_cache,
     write_paged_kv_cache,
 )
@@ -51,12 +52,24 @@ from ascendkernel.triton.linear_attention import (
     gla_recurrence,
     retention_recurrence,
     rwkv_time_mix,
+    varlen_gated_delta_rule,
     wy_fast,
 )
-from ascendkernel.triton.loss import cross_entropy, fused_linear_cross_entropy
+from ascendkernel.triton.loss import (
+    chunk_cross_entropy,
+    cross_entropy,
+    fused_linear_cross_entropy,
+)
 from ascendkernel.triton.matmul import gemm, grouped_gemm
+from ascendkernel.triton.mhc import mhc_post, mhc_pre_sinkhorn_premix, sinkhorn
 from ascendkernel.triton.moe import moe_token_permute, moe_token_unpermute
-from ascendkernel.triton.normalization import add_rms_norm, l2_norm, rms_norm
+from ascendkernel.triton.normalization import (
+    add_rms_norm,
+    l2_norm,
+    rms_norm,
+    rms_norm_without_weight,
+)
+from ascendkernel.triton.optimizer import adamw_update
 from ascendkernel.triton.prefix_cache import PrefixCacheEntry, PrefixKVCache
 from ascendkernel.triton.quantization import (
     fp4_gemm,
@@ -70,31 +83,33 @@ from ascendkernel.triton.quantization import (
 from ascendkernel.triton.regularization import layer_norm, softmax
 from ascendkernel.triton.rope import (
     rotary_position_embedding,
+    rotary_position_embedding_inplace,
     rotary_position_embedding_qk,
+    rotary_position_embedding_qk_inplace,
 )
 from ascendkernel.triton.sparse_attention import (
     build_sparse_indices,
     lightning_indexer_score,
     sparse_mla,
     sparse_shared_kv_attention,
+    varlen_sparse_attention,
 )
 from ascendkernel.triton.specialized import (
     chunk_gated_delta_rule,
     chunk_local_cumsum,
     engram_gate,
     kda_recurrence,
-    mhc_post,
-    mhc_pre_sinkhorn_premix,
-    sinkhorn,
     solve_tril,
 )
 
 __all__ = [
+    "adamw_update",
     "add_rms_norm",
     "build_sparse_indices",
     "causal_conv1d",
     "causal_conv1d_update",
     "chunk_delta_h",
+    "chunk_cross_entropy",
     "chunk_gated_delta_rule",
     "chunk_local_cumsum",
     "chunk_o",
@@ -128,13 +143,17 @@ __all__ = [
     "quantize_paged_kv_cache",
     "quantize_fp8",
     "quantize_int8",
+    "quantized_dsa_decode",
     "quantized_flash_attention",
     "read_paged_kv_cache",
     "retention_recurrence",
     "rms_norm",
+    "rms_norm_without_weight",
     "rwkv_time_mix",
     "rotary_position_embedding",
+    "rotary_position_embedding_inplace",
     "rotary_position_embedding_qk",
+    "rotary_position_embedding_qk_inplace",
     "sinkhorn",
     "softmax",
     "solve_tril",
@@ -166,5 +185,7 @@ __all__ = [
     "tree_attention",
     "varlen_attention",
     "varlen_decode",
+    "varlen_gated_delta_rule",
     "varlen_prefill",
+    "varlen_sparse_attention",
 ]

@@ -6,7 +6,11 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.triton import cross_entropy, fused_linear_cross_entropy
+from ascendkernel.triton import (
+    chunk_cross_entropy,
+    cross_entropy,
+    fused_linear_cross_entropy,
+)
 
 pytestmark = [
     pytest.mark.npu,
@@ -97,3 +101,33 @@ def test_fused_linear_cross_entropy_forward_and_backward(reduction: str) -> None
         (hidden_states, weight),
         (reference_states, reference_weight),
     )
+
+
+def test_chunk_cross_entropy_row_and_vocabulary_boundaries() -> None:
+    hidden_states = random_tensor((7, 13), torch.bfloat16, 217).requires_grad_()
+    weight = random_tensor((37, 13), torch.bfloat16, 218).requires_grad_()
+    labels = torch.tensor([0, 5, -100, 36, 17, 1, 35], device="npu")
+    reference_states = hidden_states.detach().clone().requires_grad_()
+    reference_weight = weight.detach().clone().requires_grad_()
+    expected_logits = reference_states.float() @ reference_weight.float().t()
+    expected = torch.nn.functional.cross_entropy(expected_logits, labels)
+    actual = chunk_cross_entropy(
+        hidden_states,
+        weight,
+        labels,
+        row_chunk_size=3,
+        vocabulary_tile_size=11,
+    )
+    torch.testing.assert_close(actual, expected, rtol=2e-3, atol=5e-2)
+    compare_gradients(
+        actual,
+        expected,
+        (hidden_states, weight),
+        (reference_states, reference_weight),
+    )
+    empty_states = hidden_states[:0].detach().requires_grad_()
+    empty_weight = weight.detach().requires_grad_()
+    empty_loss = chunk_cross_entropy(empty_states, empty_weight, labels[:0])
+    assert_close(empty_loss, torch.zeros((), device="npu"))
+    empty_gradients = torch.autograd.grad(empty_loss, (empty_states, empty_weight))
+    assert_close(empty_gradients[1], torch.zeros_like(empty_weight))
