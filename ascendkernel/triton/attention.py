@@ -89,7 +89,13 @@ if triton is not None:
         running_maximum = tl.full((BLOCK_QUERIES,), float("-inf"), dtype=tl.float32)
         running_sum = tl.zeros((BLOCK_QUERIES,), dtype=tl.float32)
         accumulator = tl.zeros((BLOCK_QUERIES, BLOCK_VALUE), dtype=tl.float32)
-        for key_start in range(0, key_length, BLOCK_KEYS):
+        key_end = key_length
+        if IS_CAUSAL:
+            diagonal_offset = key_length - query_length
+            key_end = tl.minimum(
+                key_length, (query_tile_id + 1) * BLOCK_QUERIES + diagonal_offset + 1
+            )
+        for key_start in range(0, key_end, BLOCK_KEYS):
             key_indices = key_start + tl.arange(0, BLOCK_KEYS)
             key = tl.load(
                 key_base
@@ -201,8 +207,13 @@ def flash_attention_forward(
         dtype=torch.float32,
         device=query.device,
     )
+    query_block_size = 64 if query.shape[1] <= 64 else 256
+    key_block_size = 64
     flash_attention_kernel[
-        (triton.cdiv(query.shape[1], 32), query.shape[0] * query.shape[2])
+        (
+            triton.cdiv(query.shape[1], query_block_size),
+            query.shape[0] * query.shape[2],
+        )
     ](
         query,
         key,
@@ -219,8 +230,8 @@ def flash_attention_forward(
         scale,
         HAS_ATTENTION_MASK=attention_mask is not None,
         IS_CAUSAL=is_causal,
-        BLOCK_QUERIES=32,
-        BLOCK_KEYS=32,
+        BLOCK_QUERIES=query_block_size,
+        BLOCK_KEYS=key_block_size,
         BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
         BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
     )

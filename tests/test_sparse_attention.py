@@ -78,6 +78,8 @@ def test_sparse_mla_forward_and_backward() -> None:
         actual_gradients, expected_gradients, strict=True
     ):
         assert_close(actual_gradient, expected_gradient)
+    direct = sparse_mla(query.detach(), key.detach(), value.detach(), indices)
+    assert_close(direct, expected)
 
 
 def test_sparse_invalid_indices_mask() -> None:

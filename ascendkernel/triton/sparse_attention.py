@@ -101,8 +101,8 @@ if triton is not None:
             )
             lightning_indexer_kernel[
                 (
-                    triton.cdiv(query.shape[1], 16),
-                    triton.cdiv(pool_keys.shape[1], 32),
+                    triton.cdiv(query.shape[1], 128),
+                    triton.cdiv(pool_keys.shape[1], 128),
                     query.shape[0],
                 )
             ](
@@ -115,8 +115,8 @@ if triton is not None:
                 query.shape[2],
                 query.shape[3],
                 scale,
-                BLOCK_SEQUENCE=16,
-                BLOCK_POOL=32,
+                BLOCK_SEQUENCE=128,
+                BLOCK_POOL=128,
             )
             context.save_for_backward(query, pool_keys, weights)
             context.scale = scale
@@ -204,32 +204,54 @@ def sparse_shared_kv_attention(
         raise ValueError("indices must be int64")
     valid_indices = (indices >= 0) & (indices < key.shape[1])
     safe_indices = indices.clamp(min=0)
-    query_groups = query.shape[2] // key.shape[2]
-    output = torch.zeros(
-        (*query.shape[:3], value.shape[-1]), dtype=query.dtype, device=query.device
+    batch_size, sequence_length = query.shape[:2]
+    key_value_heads = key.shape[2]
+    selected_count = sequence_length * safe_indices.shape[-1]
+    gather_indices = safe_indices.reshape(batch_size, 1, selected_count, 1)
+    gather_indices = gather_indices.expand(
+        batch_size, key_value_heads, selected_count, key.shape[-1]
     )
-    for batch_index in range(query.shape[0]):
-        for key_head_index in range(key.shape[2]):
-            selected_key = (
-                key[batch_index, :, key_head_index]
-                .index_select(0, safe_indices[batch_index].flatten())
-                .reshape(*safe_indices[batch_index].shape, key.shape[-1])
-            )
-            selected_value = (
-                value[batch_index, :, key_head_index]
-                .index_select(0, safe_indices[batch_index].flatten())
-                .reshape(*safe_indices[batch_index].shape, value.shape[-1])
-            )
-            query_start = key_head_index * query_groups
-            query_end = query_start + query_groups
-            query_slice = query[batch_index, :, query_start:query_end].unsqueeze(1)
-            output[batch_index, :, query_start:query_end] = flash_attention(
-                query_slice.contiguous(),
-                selected_key.unsqueeze(2).contiguous(),
-                selected_value.unsqueeze(2).contiguous(),
-                scale=scale,
-                attention_mask=valid_indices[batch_index].unsqueeze(1).contiguous(),
-            ).squeeze(1)
+    selected_key = key.permute(0, 2, 1, 3).gather(2, gather_indices)
+    selected_key = selected_key.reshape(
+        batch_size,
+        key_value_heads,
+        sequence_length,
+        safe_indices.shape[-1],
+        key.shape[-1],
+    )
+    value_gather_indices = safe_indices.reshape(batch_size, 1, selected_count, 1)
+    value_gather_indices = value_gather_indices.expand(
+        batch_size, key_value_heads, selected_count, value.shape[-1]
+    )
+    selected_value = value.permute(0, 2, 1, 3).gather(2, value_gather_indices)
+    selected_value = selected_value.reshape(
+        batch_size,
+        key_value_heads,
+        sequence_length,
+        safe_indices.shape[-1],
+        value.shape[-1],
+    )
+    selected_key = selected_key.permute(0, 2, 3, 1, 4).contiguous()
+    selected_value = selected_value.permute(0, 2, 3, 1, 4).contiguous()
+    output = flash_attention(
+        query.reshape(batch_size * sequence_length, 1, query.shape[2], -1),
+        selected_key.reshape(
+            batch_size * sequence_length,
+            safe_indices.shape[-1],
+            key_value_heads,
+            key.shape[-1],
+        ),
+        selected_value.reshape(
+            batch_size * sequence_length,
+            safe_indices.shape[-1],
+            key_value_heads,
+            value.shape[-1],
+        ),
+        scale=scale,
+        attention_mask=valid_indices.reshape(
+            batch_size * sequence_length, 1, safe_indices.shape[-1]
+        ),
+    ).reshape(batch_size, sequence_length, query.shape[2], value.shape[-1])
     output = torch.where(
         valid_indices.any(dim=-1, keepdim=True).unsqueeze(-2),
         output,

@@ -59,42 +59,56 @@ if triton is not None:
         post_pointer,
         combine_pointer,
         output_pointer,
+        outer_count: tl.constexpr,
         stream_count: tl.constexpr,
         hidden_size: tl.constexpr,
         BLOCK_HIDDEN: tl.constexpr,
+        BLOCK_STREAMS: tl.constexpr,
+        BLOCK_OUTER: tl.constexpr,
     ):
-        program_index = tl.program_id(0)
-        outer_index = program_index // stream_count
-        output_stream = program_index % stream_count
+        output_streams = tl.arange(0, BLOCK_STREAMS)
         hidden_indices = tl.arange(0, BLOCK_HIDDEN)
-        mask = hidden_indices < hidden_size
-        hidden = tl.load(
-            hidden_states_pointer + outer_index * hidden_size + hidden_indices,
-            mask=mask,
-            other=0.0,
-        ).to(tl.float32)
-        post = tl.load(post_pointer + program_index).to(tl.float32)
-        output = post * hidden
-        for input_stream in tl.static_range(stream_count):
-            coefficient = tl.load(
-                combine_pointer
-                + outer_index * stream_count * stream_count
-                + input_stream * stream_count
-                + output_stream
-            ).to(tl.float32)
-            residual = tl.load(
-                residual_pointer
-                + (outer_index * stream_count + input_stream) * hidden_size
-                + hidden_indices,
-                mask=mask,
+        for outer_offset in tl.static_range(BLOCK_OUTER):
+            outer_index = tl.program_id(0) * BLOCK_OUTER + outer_offset
+            outer_valid = outer_index < outer_count
+            mask = (
+                outer_valid
+                & (output_streams[:, None] < stream_count)
+                & (hidden_indices[None, :] < hidden_size)
+            )
+            hidden = tl.load(
+                hidden_states_pointer + outer_index * hidden_size + hidden_indices,
+                mask=outer_valid & (hidden_indices < hidden_size),
                 other=0.0,
             ).to(tl.float32)
-            output += coefficient * residual
-        tl.store(
-            output_pointer + program_index * hidden_size + hidden_indices,
-            output,
-            mask=mask,
-        )
+            post = tl.load(
+                post_pointer + outer_index * stream_count + output_streams,
+                mask=outer_valid & (output_streams < stream_count),
+                other=0.0,
+            ).to(tl.float32)
+            output = post[:, None] * hidden[None, :]
+            for input_stream in tl.static_range(stream_count):
+                coefficient = tl.load(
+                    combine_pointer
+                    + outer_index * stream_count * stream_count
+                    + input_stream * stream_count
+                    + output_streams,
+                    mask=outer_valid & (output_streams < stream_count),
+                    other=0.0,
+                ).to(tl.float32)
+                residual = tl.load(
+                    residual_pointer
+                    + (outer_index * stream_count + input_stream) * hidden_size
+                    + hidden_indices,
+                    mask=outer_valid & (hidden_indices < hidden_size),
+                    other=0.0,
+                ).to(tl.float32)
+                output += coefficient[:, None] * residual[None, :]
+            output_offsets = outer_index * stream_count * hidden_size
+            output_offsets += (
+                output_streams[:, None] * hidden_size + hidden_indices[None, :]
+            )
+            tl.store(output_pointer + output_offsets, output, mask=mask)
 
 
 def sinkhorn_reference(
@@ -170,15 +184,19 @@ if triton is not None:
             )
             stream_count = post.shape[-1]
             hidden_size = hidden_states.shape[-1]
-            mhc_post_kernel[(post.numel(),)](
+            outer_count = post.numel() // stream_count
+            mhc_post_kernel[(triton.cdiv(outer_count, 4),)](
                 hidden_states,
                 residual,
                 post,
                 combine,
                 output,
+                outer_count,
                 stream_count,
                 hidden_size,
                 BLOCK_HIDDEN=triton.next_power_of_2(hidden_size),
+                BLOCK_STREAMS=triton.next_power_of_2(stream_count),
+                BLOCK_OUTER=4,
             )
             context.save_for_backward(hidden_states, residual, post, combine)
             return output

@@ -76,6 +76,65 @@ if triton is not None:
         tl.store(output_pointer + remaining_offsets, remaining, mask=remaining_mask)
 
     @triton.jit
+    def rotary_position_embedding_sequence_kernel(
+        input_pointer,
+        cosine_pointer,
+        sine_pointer,
+        output_pointer,
+        sequence_length: tl.constexpr,
+        heads: tl.constexpr,
+        head_dimension: tl.constexpr,
+        IS_INTERLEAVED: tl.constexpr,
+        BLOCK_HEADS: tl.constexpr,
+        BLOCK_HALF_DIMENSION: tl.constexpr,
+    ):
+        sequence_index = tl.program_id(0) % sequence_length
+        head_indices = tl.arange(0, BLOCK_HEADS)
+        pair_indices = tl.arange(0, BLOCK_HALF_DIMENSION)
+        half_dimension: tl.constexpr = head_dimension // 2
+        if IS_INTERLEAVED:
+            input_pair_offsets = pair_indices * 2
+            second_channel_offsets = input_pair_offsets + 1
+        else:
+            input_pair_offsets = pair_indices
+            second_channel_offsets = pair_indices + half_dimension
+        sequence_offset = tl.program_id(0) * heads * head_dimension
+        first_offsets = (
+            sequence_offset
+            + head_indices[:, None] * head_dimension
+            + input_pair_offsets[None, :]
+        )
+        second_offsets = (
+            sequence_offset
+            + head_indices[:, None] * head_dimension
+            + second_channel_offsets[None, :]
+        )
+        mask = (head_indices[:, None] < heads) & (
+            pair_indices[None, :] < half_dimension
+        )
+        table_offsets = sequence_index * head_dimension + input_pair_offsets
+        first = tl.load(input_pointer + first_offsets, mask=mask, other=0.0)
+        second = tl.load(input_pointer + second_offsets, mask=mask, other=0.0)
+        cosine = tl.load(
+            cosine_pointer + table_offsets, mask=pair_indices < half_dimension
+        )
+        sine = tl.load(sine_pointer + table_offsets, mask=pair_indices < half_dimension)
+        first = first.to(tl.float32)
+        second = second.to(tl.float32)
+        cosine = cosine.to(tl.float32)[None, :]
+        sine = sine.to(tl.float32)[None, :]
+        tl.store(
+            output_pointer + first_offsets,
+            first * cosine - second * sine,
+            mask=mask,
+        )
+        tl.store(
+            output_pointer + second_offsets,
+            second * cosine + first * sine,
+            mask=mask,
+        )
+
+    @triton.jit
     def rotary_position_embedding_backward_kernel(
         grad_output_pointer,
         cosine_pointer,
@@ -198,23 +257,39 @@ if triton is not None:
             output = hidden_states if inplace else torch.empty_like(hidden_states)
             if inplace:
                 context.mark_dirty(hidden_states)
-            rotary_position_embedding_kernel[
-                (hidden_states.numel() // hidden_states.shape[-1],)
-            ](
-                hidden_states,
-                cosine,
-                sine,
-                output,
-                hidden_states.shape[1],
-                hidden_states.shape[2],
-                hidden_states.shape[-1],
-                rotary_dimension,
-                IS_INTERLEAVED=interleaved,
-                BLOCK_HALF_DIMENSION=triton.next_power_of_2(rotary_dimension // 2),
-                BLOCK_REMAINING=triton.next_power_of_2(
-                    max(1, hidden_states.shape[-1] - rotary_dimension)
-                ),
-            )
+            if rotary_dimension == hidden_states.shape[-1] and not interleaved:
+                rotary_position_embedding_sequence_kernel[
+                    (hidden_states.shape[0] * hidden_states.shape[1],)
+                ](
+                    hidden_states,
+                    cosine,
+                    sine,
+                    output,
+                    hidden_states.shape[1],
+                    hidden_states.shape[2],
+                    hidden_states.shape[-1],
+                    IS_INTERLEAVED=interleaved,
+                    BLOCK_HEADS=triton.next_power_of_2(hidden_states.shape[2]),
+                    BLOCK_HALF_DIMENSION=triton.next_power_of_2(rotary_dimension // 2),
+                )
+            else:
+                rotary_position_embedding_kernel[
+                    (hidden_states.numel() // hidden_states.shape[-1],)
+                ](
+                    hidden_states,
+                    cosine,
+                    sine,
+                    output,
+                    hidden_states.shape[1],
+                    hidden_states.shape[2],
+                    hidden_states.shape[-1],
+                    rotary_dimension,
+                    IS_INTERLEAVED=interleaved,
+                    BLOCK_HALF_DIMENSION=triton.next_power_of_2(rotary_dimension // 2),
+                    BLOCK_REMAINING=triton.next_power_of_2(
+                        max(1, hidden_states.shape[-1] - rotary_dimension)
+                    ),
+                )
             context.save_for_backward(original_states, cosine, sine)
             context.interleaved = interleaved
             context.rotary_dimension = rotary_dimension

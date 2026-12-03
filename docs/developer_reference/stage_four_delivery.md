@@ -105,17 +105,25 @@ python examples/sparse_specialized.py
 torchrun --standalone --nnodes=1 --nproc-per-node=2 examples/hccl_collectives.py
 ```
 
-新增算子使用同一公共入口进行预热 3 次、迭代 10 次的前向测量，每次迭代后同步 NPU。结果为 BF16 中位耗时，仅用于识别当前实现的性能状态，不作为跨环境性能承诺。
+全部公共基准使用同一入口进行预热 10 次、迭代 30 次的前向测量，每次迭代后同步 NPU。结果为 BF16 中位耗时，Shape 与优化前保持一致，仅用于记录当前设备和软件栈的相对变化。
 
-| 接口与 Shape | 当前实现 | PyTorch eager 参考 |
-| --- | ---: | ---: |
-| CCE：1024×512，词表 16384，行块 256、词表块 4096 | 6.519 ms | 0.447 ms |
-| Lightning Indexer：B=4、S=512、H=16、P=2048、D=64 | 19.945 ms | 2.034 ms |
-| Sinkhorn：1024 个 16×16 矩阵、20 次迭代 | 0.384 ms | 1.731 ms |
-| mHC Post：B=64、N=16、H=4、D=256 | 0.423 ms | 0.181 ms |
-| Sparse MLA：B=4、S=128、H=8、K=512、P=64、D=64 | 3.410 ms | 0.525 ms |
+| 接口 | 优化前 | 优化后 | PyTorch eager 参考 |
+| --- | ---: | ---: | ---: |
+| GEMM：M=N=K=1024 | 0.217 ms | 0.127 ms | 0.044 ms |
+| Grouped GEMM：8 组，总行数 1024、K=N=512 | 0.619 ms | 0.507 ms | 0.234 ms |
+| FlashAttention：B=4、S=512、H=16、D=64 | 3.122 ms | 0.372 ms | 0.221 ms |
+| RMSNorm：4096×1024 | 0.431 ms | 0.138 ms | 0.160 ms |
+| SwiGLU：4096×2048 | 0.251 ms | 0.113 ms | 0.084 ms |
+| RoPE：B=4、S=512、H=16、D=64 | 2.550 ms | 0.258 ms | 0.131 ms |
+| CCE：1024×512，词表 16384，行块 256、词表块 4096 | 5.333 ms | 5.360 ms | 0.434 ms |
+| Lightning Indexer：B=4、S=512、H=16、P=2048、D=64 | 19.901 ms | 1.116 ms | 1.973 ms |
+| Sinkhorn：1024 个 16×16 矩阵、20 次迭代 | 0.379 ms | 0.387 ms | 1.637 ms |
+| mHC Post：B=64、N=16、H=4、D=256 | 0.419 ms | 0.137 ms | 0.155 ms |
+| Sparse MLA：B=4、S=128、H=8、K=512、P=64、D=64 | 3.464 ms | 1.768 ms | 0.521 ms |
 
-Sinkhorn 在当前 Shape 下体现融合收益；其余路径尚未达到 eager 基线，不能标记为性能验收通过。
+FlashAttention 使用 256×64 长序列分块和 64×64 短序列分块，并跳过无效 causal Block；Indexer 使用 128×128 分块；RMSNorm 每 Program 处理 16 行；SwiGLU 使用 32×256 行列分块；RoPE 使用 Batch×Sequence 调度；mHC Post 每 Program 处理四个外层输入的全部 Stream；Sparse MLA 合并全 Batch、全 Head 的 Gather 和 Attention 调用。超过 UB 容量的配置、编译不稳定路径和性能回退配置均未保留。
+
+Indexer、RMSNorm、Sinkhorn、mHC Post 在当前 Shape 下快于 eager；FlashAttention、GEMM、Grouped GEMM、SwiGLU、RoPE、CCE 和 Sparse MLA 仍慢于 eager，尚未实现全面超越。CCE 的当前目标是限制 Logits 显存，性能对比不代表整词表物化方案具有相同显存约束。
 
 ## 4. 交付标准核对
 
@@ -124,14 +132,14 @@ Sinkhorn 在当前 Shape 下体现融合收益；其余路径尚未达到 eager 
 | 来源可追溯 | 路线图和本文包含上游文件链接；实现时仍需在 PR 中固定 Commit | 部分完成 |
 | 接口可审查 | 公共函数明确 Shape、Dtype、Layout、设备和原位约束 | 已完成当前接口 |
 | 正确性可复现 | 独立 PyTorch 参考、120 项单卡测试、双卡测试和示例命令 | 已完成当前范围 |
-| 性能可比较 | 十一个公共接口提供带预热、同步和中位数统计的基准；新增五项已记录 eager 对照 | 仅 Sinkhorn 当前 Shape 有收益，其余新增路径待优化 |
+| 性能可比较 | 十一个公共接口均有同 Shape 的优化前后与 eager 对照，预热 10 次、迭代 30 次并同步 | Indexer、RMSNorm、Sinkhorn、mHC Post 当前 Shape 超过 eager，其余路径待优化 |
 | 集成可使用 | 统一公开导入、四个单卡示例和一个分布式示例 | 已完成 |
 | 状态不夸大 | FP8/FP4、TileLang、CATLASS、Chunk 融合分别标明参考或未验证 | 已完成 |
 | 许可证 | 保留源文件版权要求，复制代码前需复核具体文件许可证和 NOTICE | 合入前必查 |
 
 ## 5. 未覆盖项与后续工作
 
-1. **性能**：阶段四多数专用算子采用直接循环或原生张量组合，尚未完成 Triton/TileLang/CATLASS 融合、自动调优和性能对比。
+1. **性能**：主要 Triton Kernel 已完成一轮分块和内存访问优化，但多数接口仍慢于 eager；RoPE、CCE、Grouped GEMM 和 Sparse MLA 是后续重点，尚未建立覆盖多 Shape 的自动调优和性能回归门禁。
 2. **量化**：当前 FP8/FP4 为浮点参考语义，不是 DeepGEMM 级别的低精度 Cube 计算；INT8 路径已使用原生量化矩阵乘。
 3. **稀疏 Attention**：已支持无效索引、Packed Varlen、Paged/INT8 Cache 和 DSA 基础调度，但尚未实现 DeepSeek 完整 DSA 元数据流水线、融合量化稀疏 Decode 或生产级调度优化。
 4. **GDN/KDA**：已完成向量化分块和 Packed Varlen State，但仍有时间步循环，未实现 FLA 的单 Kernel Chunk 融合反向或上下文并行。

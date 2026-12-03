@@ -22,25 +22,31 @@ if triton is not None:
     def swiglu_kernel(
         input_pointer,
         output_pointer,
+        row_count: tl.constexpr,
         output_width: tl.constexpr,
         BLOCK_SIZE: tl.constexpr,
+        BLOCK_ROWS: tl.constexpr,
     ):
-        row_index = tl.program_id(0)
-        column_indices = tl.arange(0, BLOCK_SIZE)
-        column_mask = column_indices < output_width
-        input_row = input_pointer + row_index * 2 * output_width
-        values = tl.load(input_row + column_indices, mask=column_mask, other=0.0).to(
-            tl.float32
-        )
-        gates = tl.load(
-            input_row + output_width + column_indices, mask=column_mask, other=0.0
-        ).to(tl.float32)
-        activated_gates = gates * tl.sigmoid(gates)
-        tl.store(
-            output_pointer + row_index * output_width + column_indices,
-            values * activated_gates,
-            mask=column_mask,
-        )
+        row_indices = tl.program_id(0) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+        for column_start in range(0, output_width, BLOCK_SIZE):
+            column_indices = column_start + tl.arange(0, BLOCK_SIZE)
+            mask = (row_indices[:, None] < row_count) & (
+                column_indices[None, :] < output_width
+            )
+            input_rows = input_pointer + row_indices[:, None] * 2 * output_width
+            input_rows += column_indices[None, :]
+            values = tl.load(input_rows, mask=mask, other=0.0).to(tl.float32)
+            gates = tl.load(input_rows + output_width, mask=mask, other=0.0).to(
+                tl.float32
+            )
+            activated_gates = gates * tl.sigmoid(gates)
+            tl.store(
+                output_pointer
+                + row_indices[:, None] * output_width
+                + column_indices[None, :],
+                values * activated_gates,
+                mask=mask,
+            )
 
     @triton.jit
     def swiglu_backward_kernel(
@@ -164,11 +170,14 @@ if triton is not None:
                 dtype=hidden_states.dtype,
                 device=hidden_states.device,
             )
-            swiglu_kernel[(output.numel() // output_width,)](
+            row_count = output.numel() // output_width
+            swiglu_kernel[(triton.cdiv(row_count, 32),)](
                 hidden_states,
                 output,
+                row_count,
                 output_width,
-                BLOCK_SIZE=triton.next_power_of_2(output_width),
+                BLOCK_SIZE=min(256, triton.next_power_of_2(output_width)),
+                BLOCK_ROWS=32,
             )
             context.save_for_backward(hidden_states)
             return output

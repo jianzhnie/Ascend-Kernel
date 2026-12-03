@@ -53,23 +53,33 @@ if triton is not None:
         weight_pointer,
         output_pointer,
         reciprocal_pointer,
+        row_count: tl.constexpr,
         hidden_size: tl.constexpr,
         epsilon: tl.constexpr,
         BLOCK_SIZE: tl.constexpr,
+        BLOCK_ROWS: tl.constexpr,
     ):
-        row_index = tl.program_id(0)
+        row_indices = tl.program_id(0) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
         column_indices = tl.arange(0, BLOCK_SIZE)
         column_mask = column_indices < hidden_size
-        offsets = row_index * hidden_size + column_indices
+        row_mask = row_indices < row_count
+        offsets = row_indices[:, None] * hidden_size + column_indices[None, :]
         hidden_states = tl.load(
-            input_pointer + offsets, mask=column_mask, other=0.0
+            input_pointer + offsets,
+            mask=row_mask[:, None] & column_mask[None, :],
+            other=0.0,
         ).to(tl.float32)
         weight = tl.load(weight_pointer + column_indices, mask=column_mask, other=0.0)
-        mean_square = tl.sum(hidden_states * hidden_states, axis=0) / hidden_size
+        mean_square = tl.sum(hidden_states * hidden_states, axis=1) / hidden_size
         reciprocal_rms = tl.rsqrt(mean_square + epsilon)
-        normalized = hidden_states * reciprocal_rms * weight.to(tl.float32)
-        tl.store(output_pointer + offsets, normalized, mask=column_mask)
-        tl.store(reciprocal_pointer + row_index, reciprocal_rms)
+        normalized = hidden_states * reciprocal_rms[:, None]
+        normalized *= weight.to(tl.float32)[None, :]
+        tl.store(
+            output_pointer + offsets,
+            normalized,
+            mask=row_mask[:, None] & column_mask[None, :],
+        )
+        tl.store(reciprocal_pointer + row_indices, reciprocal_rms, mask=row_mask)
 
     @triton.jit
     def add_rms_norm_kernel(
@@ -219,14 +229,17 @@ if triton is not None:
                 dtype=torch.float32,
                 device=hidden_states.device,
             )
-            rms_norm_kernel[(hidden_states.numel() // hidden_states.shape[-1],)](
+            row_count = hidden_states.numel() // hidden_states.shape[-1]
+            rms_norm_kernel[(triton.cdiv(row_count, 16),)](
                 hidden_states,
                 weight,
                 output,
                 reciprocal_rms,
+                row_count,
                 hidden_states.shape[-1],
                 epsilon,
                 BLOCK_SIZE=triton.next_power_of_2(hidden_states.shape[-1]),
+                BLOCK_ROWS=16,
             )
             context.save_for_backward(hidden_states, weight, reciprocal_rms)
             return output

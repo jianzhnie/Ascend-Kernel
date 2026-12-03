@@ -228,7 +228,7 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     output = torch.empty(
         (row_count, column_count), dtype=left.dtype, device=left.device
     )
-    grid = (triton.cdiv(row_count, 32) * triton.cdiv(column_count, 64),)
+    grid = (triton.cdiv(row_count, 128) * triton.cdiv(column_count, 128),)
     gemm_kernel[grid](
         left,
         right,
@@ -239,9 +239,9 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
         left.stride(0),
         right.stride(0),
         output.stride(0),
-        BLOCK_ROWS=32,
-        BLOCK_COLUMNS=64,
-        BLOCK_REDUCTION=32,
+        BLOCK_ROWS=128,
+        BLOCK_COLUMNS=128,
+        BLOCK_REDUCTION=64,
     )
     return output
 
@@ -293,9 +293,9 @@ def grouped_gemm_forward(
     output = torch.empty(
         (left.shape[0], right.shape[2]), dtype=left.dtype, device=left.device
     )
-    row_tile_count = triton.cdiv(left.shape[0], 32)
+    row_tile_count = triton.cdiv(left.shape[0], 64)
     grid = (
-        row_tile_count * triton.cdiv(right.shape[2], 64),
+        row_tile_count * triton.cdiv(right.shape[2], 128),
         right.shape[0],
     )
     grouped_gemm_kernel[grid](
@@ -311,9 +311,9 @@ def grouped_gemm_forward(
         right.stride(1),
         output.stride(0),
         row_tile_count,
-        BLOCK_ROWS=32,
-        BLOCK_COLUMNS=64,
-        BLOCK_REDUCTION=32,
+        BLOCK_ROWS=64,
+        BLOCK_COLUMNS=128,
+        BLOCK_REDUCTION=64,
     )
     return output
 
