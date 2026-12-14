@@ -6,10 +6,6 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.api.dsa import (
-    lightning_indexer_score_topk,
-    lightning_indexer_sparse_mla,
-)
 from ascendkernel.triton import (
     flash_attention,
     lightning_indexer_score,
