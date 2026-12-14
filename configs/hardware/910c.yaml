@@ -23,11 +23,11 @@ capabilities:
     status: unknown
     evidence: null
   grouped_matmul:
-    status: unknown
-    evidence: null
+    status: verified
+    evidence: reports/T10/grouped_native_fused_benchmark.json
   hccl:
-    status: unknown
-    evidence: null
+    status: verified
+    evidence: reports/T11/cann_hccl_ep2_current_benchmark.json
   shmem:
     status: unknown
     evidence: null

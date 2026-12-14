@@ -1,6 +1,7 @@
 """Validation platform tests, including deliberate numerical corruption."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -108,3 +109,37 @@ def test_evidence_generator_preserves_unexecuted_state(tmp_path: Path) -> None:
     assert payload["status"] == "BLOCKED"
     assert payload["tests"]["required_skipped"] == 1
     assert payload["execution"]["backend_actual"] is None
+
+
+def test_evidence_generator_accepts_real_results_and_rejects_false_verified(
+    tmp_path: Path,
+) -> None:
+    output_path = tmp_path / "evidence.json"
+    report = EvidenceReport(
+        task_id="T30",
+        operator="deep_select_topk",
+        status="VERIFIED",
+        command="pytest tests/test_deep_select.py -q",
+        backend_requested="native",
+        backend_actual="native",
+        passed=9,
+        failed=0,
+        skipped=0,
+        required_skipped=0,
+        executed=True,
+        artifacts=["tests/test_deep_select.py"],
+        blockers=[],
+    )
+    write_evidence(report, output_path)
+    payload = json.loads(output_path.read_text())
+    assert payload["status"] == "VERIFIED"
+    assert payload["tests"]["passed"] == 9
+    assert payload["execution"]["backend_actual"] == "native"
+    for field_name, invalid_value in (
+        ("executed", False),
+        ("failed", 1),
+        ("required_skipped", 1),
+        ("backend_actual", None),
+    ):
+        with pytest.raises(ValueError):
+            write_evidence(replace(report, **{field_name: invalid_value}), output_path)

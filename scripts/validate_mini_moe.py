@@ -24,14 +24,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--backend", choices=("reference", "cann"), default="cann")
+    parser.add_argument(
+        "--backend", choices=("reference", "cann", "native"), default="cann"
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     arguments = parser.parse_args()
     if arguments.steps <= 0:
         raise ValueError("steps must be positive")
     torch.manual_seed(arguments.seed)
-    device = torch.device("npu:0" if arguments.backend == "cann" else "cpu")
+    device = torch.device("npu:0" if arguments.backend in ("cann", "native") else "cpu")
     if device.type == "npu":
         torch.npu.set_device(device)
     config = MiniMoeConfig()

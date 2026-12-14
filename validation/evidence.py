@@ -24,6 +24,22 @@ class EvidenceReport:
 
 
 def write_evidence(report: EvidenceReport, output_path: Path) -> None:
+    counts = (report.passed, report.failed, report.skipped, report.required_skipped)
+    if any(count < 0 for count in counts):
+        raise ValueError("test counts must be non-negative")
+    if not report.executed and (report.passed or report.failed):
+        raise ValueError("unexecuted evidence cannot report passed or failed tests")
+    if report.status == "VERIFIED" and (
+        not report.executed
+        or report.passed <= 0
+        or report.failed
+        or report.required_skipped
+        or report.backend_actual is None
+        or report.command == "not executed"
+    ):
+        raise ValueError(
+            "VERIFIED requires executed passing tests and an actual backend"
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = asdict(report)
     payload.update(
@@ -69,23 +85,47 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--operator")
+    parser.add_argument(
+        "--status",
+        choices=("TODO", "READY", "IN_PROGRESS", "VERIFIED", "FAILED", "BLOCKED"),
+        default="TODO",
+    )
+    parser.add_argument("--command", default="not executed")
+    parser.add_argument("--backend-requested", default="unknown")
+    parser.add_argument("--backend-actual")
+    parser.add_argument("--passed", type=int, default=0)
+    parser.add_argument("--failed", type=int, default=0)
+    parser.add_argument("--skipped", type=int, default=0)
+    parser.add_argument("--required-skipped", type=int, default=0)
+    parser.add_argument(
+        "--executed", action=argparse.BooleanOptionalAction, default=False
+    )
+    parser.add_argument("--artifact", action="append", default=[])
+    parser.add_argument("--blocker", action="append", default=[])
     arguments = parser.parse_args()
+    blockers = arguments.blocker
+    if not arguments.executed and not blockers:
+        blockers = ["No validation command has been executed"]
     report = EvidenceReport(
         task_id=arguments.task,
-        operator=None,
-        status="TODO",
-        command="not executed",
-        backend_requested="unknown",
-        backend_actual=None,
-        passed=0,
-        failed=0,
-        skipped=0,
-        required_skipped=0,
-        executed=False,
-        artifacts=[],
-        blockers=["No validation command has been executed"],
+        operator=arguments.operator,
+        status=arguments.status,
+        command=arguments.command,
+        backend_requested=arguments.backend_requested,
+        backend_actual=arguments.backend_actual,
+        passed=arguments.passed,
+        failed=arguments.failed,
+        skipped=arguments.skipped,
+        required_skipped=arguments.required_skipped,
+        executed=arguments.executed,
+        artifacts=arguments.artifact,
+        blockers=blockers,
     )
-    write_evidence(report, arguments.output)
+    try:
+        write_evidence(report, arguments.output)
+    except ValueError as error:
+        parser.error(str(error))
     return 0
 
 

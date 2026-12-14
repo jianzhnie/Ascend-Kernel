@@ -122,13 +122,21 @@ def test_varlen_gated_delta_rule_states_and_gradient() -> None:
     assert_close(actual_gradient, expected_gradient, tolerance=1e-3)
 
 
-def test_sinkhorn_rows_columns_and_gradient() -> None:
-    logits = random_tensor((3, 4), torch.float32, 515).requires_grad_()
+@pytest.mark.parametrize(
+    ("dtype", "tolerance"),
+    [(torch.float32, 1e-3), (torch.bfloat16, 2e-2)],
+)
+def test_sinkhorn_rows_columns_and_gradient(
+    dtype: torch.dtype, tolerance: float
+) -> None:
+    logits = random_tensor((3, 4), dtype, 515).requires_grad_()
     actual = sinkhorn(logits, iterations=200)
-    assert_close(actual.sum(-2), torch.full((4,), 0.75, device="npu"), tolerance=1e-3)
-    assert_close(actual.sum(-1), torch.ones(3, device="npu"), tolerance=1e-3)
+    assert_close(
+        actual.sum(-2), torch.full((4,), 0.75, device="npu"), tolerance=tolerance
+    )
+    assert_close(actual.sum(-1), torch.ones(3, device="npu"), tolerance=tolerance)
     reference = logits.detach().clone().requires_grad_()
-    expected = torch.softmax(reference, dim=-1) + 1e-6
+    expected = torch.softmax(reference.float(), dim=-1) + 1e-6
     expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
     for _ in range(199):
         expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
@@ -136,22 +144,28 @@ def test_sinkhorn_rows_columns_and_gradient() -> None:
     expected = expected / expected.sum(dim=-1, keepdim=True).clamp(min=1e-6)
     gradient = random_tensor(actual.shape, actual.dtype, 516)
     actual_gradient = torch.autograd.grad((actual * gradient).sum(), logits)[0]
-    expected_gradient = torch.autograd.grad((expected * gradient).sum(), reference)[0]
-    assert_close(actual_gradient, expected_gradient, tolerance=1e-3)
+    expected_gradient = torch.autograd.grad(
+        (expected * gradient.float()).sum(), reference
+    )[0]
+    assert_close(actual_gradient, expected_gradient, tolerance=tolerance)
 
 
-def test_mhc_pre_post() -> None:
-    hidden_states = random_tensor((2, 2, 4, 8), torch.float32, 517)
-    phi = random_tensor((24, 32), torch.float32, 518)
-    alpha = random_tensor((3,), torch.float32, 519)
-    bias = random_tensor((24,), torch.float32, 520)
+@pytest.mark.parametrize(
+    ("dtype", "tolerance"),
+    [(torch.float32, 1e-4), (torch.bfloat16, 2e-2)],
+)
+def test_mhc_pre_post(dtype: torch.dtype, tolerance: float) -> None:
+    hidden_states = random_tensor((2, 2, 4, 8), dtype, 517)
+    phi = random_tensor((24, 32), dtype, 518)
+    alpha = random_tensor((3,), dtype, 519)
+    bias = random_tensor((24,), dtype, 520)
     premix = torch.rand((2, 2, 4), device="npu")
     collapsed, post, combine, pre = mhc_pre_sinkhorn_premix(
         hidden_states, phi, alpha, bias, premix, hc_mult=4, iterations=3
     )
-    flattened = hidden_states.flatten(-2)
+    flattened = hidden_states.flatten(-2).float()
     inv_rms = torch.rsqrt(flattened.square().mean(-1, keepdim=True) + 1e-6)
-    mixes = torch.nn.functional.linear(flattened, phi) * inv_rms
+    mixes = torch.nn.functional.linear(flattened, phi.float()) * inv_rms
     pre_w, post_w, comb_w = mixes.split([4, 4, 16], dim=-1)
     pre_b, post_b, comb_b = bias.split([4, 4, 16], dim=-1)
     pre_scale, post_scale, comb_scale = alpha.unbind(0)
@@ -165,11 +179,11 @@ def test_mhc_pre_post() -> None:
     for _ in range(2):
         comb = comb / (comb.sum(-1, keepdim=True) + 1e-6)
         comb = comb / (comb.sum(-2, keepdim=True) + 1e-6)
-    expected_collapsed = (premix.unsqueeze(-1) * hidden_states).sum(-2)
-    assert_close(collapsed, expected_collapsed, tolerance=1e-4)
-    assert_close(post, expected_post, tolerance=1e-4)
-    assert_close(combine, comb, tolerance=1e-4)
-    assert_close(pre, expected_pre, tolerance=1e-4)
+    expected_collapsed = (premix.float().unsqueeze(-1) * hidden_states.float()).sum(-2)
+    assert_close(collapsed, expected_collapsed, tolerance=tolerance)
+    assert_close(post, expected_post, tolerance=tolerance)
+    assert_close(combine, comb, tolerance=tolerance)
+    assert_close(pre, expected_pre, tolerance=tolerance)
     collapsed = collapsed.detach().requires_grad_()
     residual = hidden_states.detach().requires_grad_()
     post = post.detach().requires_grad_()
@@ -177,7 +191,7 @@ def test_mhc_pre_post() -> None:
     output = mhc_post(collapsed, residual, post, combine)
     mixed = (combine.unsqueeze(-1) * residual.unsqueeze(-2)).sum(-3)
     expected_output = post.unsqueeze(-1) * collapsed.unsqueeze(-2) + mixed
-    assert_close(output, expected_output, tolerance=1e-4)
+    assert_close(output, expected_output, tolerance=tolerance)
     post_gradient = random_tensor(output.shape, output.dtype, 524)
     actual_gradients = torch.autograd.grad(
         output, (collapsed, residual, post, combine), post_gradient
@@ -188,7 +202,7 @@ def test_mhc_pre_post() -> None:
     for actual_gradient, expected_gradient in zip(
         actual_gradients, expected_gradients, strict=True
     ):
-        assert_close(actual_gradient, expected_gradient, tolerance=1e-4)
+        assert_close(actual_gradient, expected_gradient, tolerance=tolerance)
 
 
 def test_engram_gate() -> None:

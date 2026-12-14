@@ -5,6 +5,10 @@ from typing import Literal, Protocol
 import torch
 
 from ascendkernel.backends.native_gemm import NativeGemmBackend
+from ascendkernel.triton.matmul import (
+    grouped_gemm_forward,
+    grouped_gemm_weight_backward,
+)
 
 
 class GroupedGemmBackend(Protocol):
@@ -195,6 +199,10 @@ class NativeGroupedGemmBackend:
         weight: torch.Tensor,
         group_sizes: torch.Tensor,
     ) -> torch.Tensor:
+        if min(input_tensor.shape[0], input_tensor.shape[1], weight.shape[1]) != 0:
+            return grouped_gemm_forward(
+                input_tensor, weight.transpose(1, 2).contiguous(), group_sizes
+            )
         outputs = []
         row_start = 0
         for expert_index, row_count in enumerate(group_sizes.tolist()):
@@ -213,6 +221,13 @@ class NativeGroupedGemmBackend:
         weight: torch.Tensor,
         group_sizes: torch.Tensor,
     ) -> torch.Tensor:
+        if (
+            min(output_gradient.shape[0], output_gradient.shape[1], weight.shape[2])
+            != 0
+        ):
+            return grouped_gemm_forward(
+                output_gradient.contiguous(), weight, group_sizes
+            )
         input_gradients = []
         row_start = 0
         for expert_index, row_count in enumerate(group_sizes.tolist()):
@@ -231,17 +246,23 @@ class NativeGroupedGemmBackend:
         input_tensor: torch.Tensor,
         group_sizes: torch.Tensor,
     ) -> torch.Tensor:
-        weight_gradients = []
-        row_start = 0
-        for row_count in group_sizes.tolist():
-            row_end = row_start + row_count
-            weight_gradients.append(
-                self.dense_backend.weight_gradient(
-                    output_gradient[row_start:row_end], input_tensor[row_start:row_end]
-                )
+        if (
+            min(
+                output_gradient.shape[0],
+                output_gradient.shape[1],
+                input_tensor.shape[1],
             )
-            row_start = row_end
-        return torch.stack(weight_gradients)
+            == 0
+        ):
+            return output_gradient.new_zeros(
+                (group_sizes.numel(), output_gradient.shape[1], input_tensor.shape[1])
+            )
+        weight_gradient = output_gradient.new_empty(
+            (group_sizes.numel(), output_gradient.shape[1], input_tensor.shape[1])
+        )
+        return grouped_gemm_weight_backward(
+            output_gradient.contiguous(), input_tensor, weight_gradient, group_sizes
+        )
 
 
 def select_grouped_gemm_backend(

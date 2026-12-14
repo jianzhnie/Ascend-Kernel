@@ -51,7 +51,7 @@ def main() -> int:
             indices_type=indices_type,
             sorted=dtype == torch.float32,
         )
-        _, expected_indices = deep_select_topk(
+        expected_values, expected_indices = deep_select_topk(
             input_tensor.cpu(),
             arguments.topk,
             end=end.cpu(),
@@ -60,6 +60,19 @@ def main() -> int:
             backend="reference",
         )
         torch.testing.assert_close(indices.cpu(), expected_indices, rtol=0, atol=0)
+        native_values, native_indices = deep_select_topk(
+            input_tensor,
+            arguments.topk,
+            end=end,
+            indices_type=indices_type,
+            sorted=dtype == torch.float32,
+            backend="native",
+            block_size=256,
+        )
+        torch.testing.assert_close(
+            native_indices.cpu(), expected_indices, rtol=0, atol=0
+        )
+        torch.testing.assert_close(native_values.cpu(), expected_values, rtol=0, atol=0)
         statistics = measure_latency(
             partial(
                 deep_select_topk,

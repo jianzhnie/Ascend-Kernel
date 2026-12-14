@@ -6,6 +6,8 @@ import pytest
 import torch
 
 from ascendkernel.api.mini_moe import MiniMoeConfig, MiniMoeTransformer
+from validation.comparator import assert_numerically_close
+from validation.moe import BF16_MOE_V1
 
 
 def check_training_checkpoint_inference(
@@ -59,7 +61,41 @@ def test_cpu_training_checkpoint_inference(tmp_path: Path) -> None:
 
 @pytest.mark.npu
 @pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
-def test_npu_training_checkpoint_inference(tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend", ["cann", "native"])
+def test_npu_training_checkpoint_inference(backend: str, tmp_path: Path) -> None:
     check_training_checkpoint_inference(
-        "cann", torch.device("npu"), tmp_path / "mini_moe.pt"
+        backend, torch.device("npu"), tmp_path / "mini_moe.pt"
     )
+
+
+@pytest.mark.npu
+@pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
+@pytest.mark.parametrize("backend", ["cann", "native"])
+def test_npu_forward_and_parameter_gradients_match_reference(backend: str) -> None:
+    torch.manual_seed(42)
+    config = MiniMoeConfig()
+    reference_model = MiniMoeTransformer(config, backend="reference")
+    native_model = MiniMoeTransformer(config, backend=backend).to("npu")
+    native_model.load_state_dict(reference_model.state_dict())
+    input_ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.int64)
+    reference_loss = reference_model(input_ids).float().sum()
+    native_loss = native_model(input_ids.to("npu")).float().sum()
+    reference_gradients = torch.autograd.grad(
+        reference_loss, tuple(reference_model.parameters())
+    )
+    native_gradients = torch.autograd.grad(
+        native_loss, tuple(native_model.parameters())
+    )
+    torch.npu.synchronize()
+    tolerance = BF16_MOE_V1
+    assert_numerically_close(native_loss, reference_loss, tolerance)
+    for (name, _), native_gradient, reference_gradient in zip(
+        native_model.named_parameters(),
+        native_gradients,
+        reference_gradients,
+        strict=True,
+    ):
+        try:
+            assert_numerically_close(native_gradient, reference_gradient, tolerance)
+        except AssertionError as error:
+            raise AssertionError(f"gradient mismatch for {name}: {error}") from error

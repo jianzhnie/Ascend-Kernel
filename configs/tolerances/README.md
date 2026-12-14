@@ -5,3 +5,5 @@
 These are initial engineering limits, not official CANN limits or measured performance claims. A future revision requires seeded error-distribution evidence and a separate configuration version; tests must never edit the active version to hide a regression.
 
 `bf16_gemm_v2.json` version 2 changes only the global maximum absolute error to 0.0625. Version 1 failed the seed-42 Reference test at 0.05224195122718811 because 0.0625 is one BF16 ULP for values in [8, 16). The failed v1 configuration remains unchanged; relative L2, cosine, P99, and elementwise limits are unchanged in v2.
+
+`validation.moe.BF16_MOE_V1` applies the plan's candidate BF16 Backward/MoE limits to the Mini MoE test adapter: relative L2 <= 0.02 and cosine >= 0.999. Dense GEMM retains its separate 0.005 limit.

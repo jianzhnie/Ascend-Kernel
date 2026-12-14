@@ -228,7 +228,12 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     output = torch.empty(
         (row_count, column_count), dtype=left.dtype, device=left.device
     )
-    grid = (triton.cdiv(row_count, 128) * triton.cdiv(column_count, 128),)
+    block_rows = triton.next_power_of_2(max(16, min(128, row_count)))
+    block_columns = triton.next_power_of_2(max(16, min(128, column_count)))
+    block_reduction = triton.next_power_of_2(max(16, min(64, reduction_size)))
+    grid = (
+        triton.cdiv(row_count, block_rows) * triton.cdiv(column_count, block_columns),
+    )
     gemm_kernel[grid](
         left,
         right,
@@ -239,9 +244,9 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
         left.stride(0),
         right.stride(0),
         output.stride(0),
-        BLOCK_ROWS=128,
-        BLOCK_COLUMNS=128,
-        BLOCK_REDUCTION=64,
+        BLOCK_ROWS=block_rows,
+        BLOCK_COLUMNS=block_columns,
+        BLOCK_REDUCTION=block_reduction,
     )
     return output
 
@@ -318,6 +323,41 @@ def grouped_gemm_forward(
     return output
 
 
+def grouped_gemm_weight_backward(
+    left: torch.Tensor,
+    grad_output: torch.Tensor,
+    grad_weight: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
+    """Write per-group left.T @ grad_output with FP32 accumulation."""
+    require_backend()
+    cumulative_rows = torch.zeros(
+        grad_weight.shape[0] + 1, dtype=torch.int64, device=left.device
+    )
+    cumulative_rows[1:] = group_row_counts.to(left.device).cumsum(0)
+    row_tile_count = triton.cdiv(left.shape[1], 32)
+    grid = (
+        grad_weight.shape[0],
+        row_tile_count * triton.cdiv(grad_weight.shape[2], 64),
+    )
+    grouped_gemm_weight_backward_kernel[grid](
+        left,
+        grad_output,
+        cumulative_rows,
+        grad_weight,
+        grad_weight.shape[2],
+        left.shape[1],
+        left.stride(0),
+        grad_output.stride(0),
+        grad_weight.stride(0),
+        grad_weight.stride(1),
+        BLOCK_REDUCTION=32,
+        BLOCK_ROWS=32,
+        BLOCK_COLUMNS=64,
+    )
+    return grad_weight * (group_row_counts.to(left.device) != 0).view(-1, 1, 1)
+
+
 if triton is not None:
 
     class GEMMFunction(torch.autograd.Function):
@@ -360,29 +400,9 @@ if triton is not None:
             grad_left = grouped_gemm_forward(
                 grad_output, right.transpose(1, 2).contiguous(), group_row_counts
             )
-            cumulative_rows = torch.zeros(
-                right.shape[0] + 1, dtype=torch.int64, device=left.device
+            grad_weight = grouped_gemm_weight_backward(
+                left, grad_output, torch.empty_like(right), group_row_counts
             )
-            cumulative_rows[1:] = group_row_counts.to(left.device).cumsum(0)
-            grad_weight = torch.empty_like(right)
-            row_tile_count = triton.cdiv(left.shape[1], 32)
-            grid = (right.shape[0], row_tile_count * triton.cdiv(right.shape[2], 64))
-            grouped_gemm_weight_backward_kernel[grid](
-                left,
-                grad_output,
-                cumulative_rows,
-                grad_weight,
-                right.shape[2],
-                left.shape[1],
-                left.stride(0),
-                grad_output.stride(0),
-                grad_weight.stride(0),
-                grad_weight.stride(1),
-                BLOCK_REDUCTION=32,
-                BLOCK_ROWS=32,
-                BLOCK_COLUMNS=64,
-            )
-            grad_weight *= (group_row_counts.to(left.device) != 0).view(-1, 1, 1)
             return grad_left, grad_weight, None
 
 

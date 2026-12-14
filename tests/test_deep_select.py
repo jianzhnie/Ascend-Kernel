@@ -69,6 +69,28 @@ def test_sorted_indices_offsets_and_value_skipping() -> None:
     assert indices.tolist() == [[10, 12, 13]]
 
 
+@pytest.mark.npu
+@pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
+def test_native_sorted_indices_offsets_and_value_skipping() -> None:
+    input_tensor = torch.tensor([[2, 1, 3, 3]], dtype=torch.bfloat16, device="npu")
+    output_idx = torch.empty((1, 3), dtype=torch.int32, device="npu")
+    offset = torch.tensor([10], dtype=torch.int32, device="npu")
+    values, indices = deep_select_topk(
+        input_tensor,
+        3,
+        sorted_index=True,
+        indices_type=torch.int32,
+        output_idx=output_idx,
+        output_idx_offset=offset,
+        return_value=False,
+        backend="native",
+    )
+    assert values is None
+    assert indices is output_idx
+    assert indices.cpu().tolist() == [[10, 12, 13]]
+    torch.npu.synchronize()
+
+
 def test_bf16_contract_rejects_int64_indices() -> None:
     input_tensor = torch.ones((1, 4), dtype=torch.bfloat16)
     with pytest.raises(ValueError, match="int32"):
