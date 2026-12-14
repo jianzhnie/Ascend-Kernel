@@ -203,3 +203,17 @@ def test_engram_gate() -> None:
     gate = torch.sigmoid(normalized.sign() * normalized.abs().clamp(min=1e-6).sqrt())
     expected = hidden_states + gate.unsqueeze(-1) * kv[:, 2].unsqueeze(1)
     assert_close(actual, expected, tolerance=1e-4)
+
+
+def test_sinkhorn_extreme_logits_remain_stable() -> None:
+    logits = torch.tensor(
+        [[1000.0, -1000.0, 0.0], [-1000.0, 1000.0, 0.0]],
+        dtype=torch.float32,
+        device="npu",
+        requires_grad=True,
+    )
+    actual = sinkhorn(logits, iterations=5)
+    assert torch.isfinite(actual).all()
+    assert_close(actual.sum(-1), torch.ones(2, device="npu"), tolerance=1e-3)
+    actual.sum().backward()
+    assert torch.isfinite(logits.grad).all()

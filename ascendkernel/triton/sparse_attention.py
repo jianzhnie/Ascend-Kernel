@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ascendkernel.triton.attention import flash_attention, require_backend
+from ascendkernel.triton.attention import require_backend
 from ascendkernel.triton.normalization import validate_vector_input
 
 try:
@@ -233,25 +233,26 @@ def sparse_shared_kv_attention(
     )
     selected_key = selected_key.permute(0, 2, 3, 1, 4).contiguous()
     selected_value = selected_value.permute(0, 2, 3, 1, 4).contiguous()
-    output = flash_attention(
-        query.reshape(batch_size * sequence_length, 1, query.shape[2], -1),
-        selected_key.reshape(
-            batch_size * sequence_length,
-            safe_indices.shape[-1],
-            key_value_heads,
-            key.shape[-1],
-        ),
-        selected_value.reshape(
-            batch_size * sequence_length,
-            safe_indices.shape[-1],
-            key_value_heads,
-            value.shape[-1],
-        ),
-        scale=scale,
-        attention_mask=valid_indices.reshape(
-            batch_size * sequence_length, 1, safe_indices.shape[-1]
-        ),
-    ).reshape(batch_size, sequence_length, query.shape[2], value.shape[-1])
+    selected_key = selected_key.permute(0, 1, 3, 2, 4)
+    selected_value = selected_value.permute(0, 1, 3, 2, 4)
+    scale = query.shape[-1] ** -0.5 if scale is None else scale
+    query_group_size = query.shape[2] // key_value_heads
+    grouped_query = query.reshape(
+        batch_size, sequence_length, key_value_heads, query_group_size, -1
+    )
+    scores = torch.einsum("bshgd,bshpd->bhsgp", grouped_query, selected_key).float()
+    scores = scores * scale
+    scores = scores.masked_fill(~valid_indices.unsqueeze(1).unsqueeze(3), -torch.inf)
+    probabilities = torch.softmax(scores, dim=-1)
+    probabilities = torch.where(
+        valid_indices.unsqueeze(1).unsqueeze(3), probabilities, 0.0
+    )
+    output = torch.einsum(
+        "bhsgp,bshpd->bshgd", probabilities, selected_value.float()
+    ).to(query.dtype)
+    output = output.reshape(
+        batch_size, sequence_length, query.shape[2], value.shape[-1]
+    )
     output = torch.where(
         valid_indices.any(dim=-1, keepdim=True).unsqueeze(-2),
         output,

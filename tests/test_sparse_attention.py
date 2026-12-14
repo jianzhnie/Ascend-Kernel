@@ -7,6 +7,7 @@ pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
 from ascendkernel.triton import (
+    flash_attention,
     lightning_indexer_score,
     sparse_mla,
     sparse_shared_kv_attention,
@@ -131,3 +132,49 @@ def test_varlen_sparse_attention_local_indices() -> None:
         expected_part = (probabilities.unsqueeze(-2) @ selected_value).squeeze(-2)
         expected_parts.append(expected_part.permute(1, 0, 2))
     assert_close(actual, torch.cat(expected_parts))
+
+
+def test_sparse_dense_equivalence() -> None:
+    query = random_tensor((1, 3, 2, 8), torch.bfloat16, 620).requires_grad_()
+    key = random_tensor((1, 4, 1, 8), torch.bfloat16, 621).requires_grad_()
+    value = random_tensor((1, 4, 1, 8), torch.bfloat16, 622).requires_grad_()
+    indices = torch.arange(4, device="npu").repeat(1, 3, 1)
+    actual = sparse_shared_kv_attention(query, key, value, indices)
+    expected = flash_attention(query, key, value, is_causal=False)
+    assert_close(actual, expected)
+
+
+def test_repeated_key_gradients_accumulate() -> None:
+    query = random_tensor((1, 2, 2, 8), torch.bfloat16, 623).requires_grad_()
+    key = random_tensor((1, 4, 1, 8), torch.bfloat16, 624).requires_grad_()
+    value = random_tensor((1, 4, 1, 8), torch.bfloat16, 625).requires_grad_()
+    indices = torch.tensor([[[2, 2, -1], [1, 1, 1]]], device="npu")
+    actual = sparse_shared_kv_attention(query, key, value, indices)
+    safe_indices = indices.clamp(min=0)
+    selected_key = key[0, :, 0].index_select(0, safe_indices.flatten())
+    selected_value = value[0, :, 0].index_select(0, safe_indices.flatten())
+    selected_key = selected_key.reshape(2, 3, 8).unsqueeze(2)
+    selected_value = selected_value.reshape(2, 3, 8).unsqueeze(2)
+    expected_parts = []
+    for query_index in range(2):
+        scores = (
+            query[0, query_index].float() @ selected_key[query_index, :, 0, :].float().T
+        )
+        scores = scores * 8**-0.5
+        valid = indices[0, query_index] >= 0
+        scores = scores.masked_fill(~valid.unsqueeze(0), -torch.inf)
+        probabilities = torch.softmax(scores, dim=-1)
+        probabilities = torch.where(valid.unsqueeze(0), probabilities, 0.0)
+        expected_parts.append(
+            probabilities @ selected_value[query_index, :, 0, :].float()
+        )
+    expected = torch.stack(expected_parts).unsqueeze(0)
+    gradient = random_tensor(actual.shape, actual.dtype, 626)
+    actual_gradients = torch.autograd.grad(actual, (query, key, value), gradient)
+    expected_gradients = torch.autograd.grad(
+        expected, (query, key, value), gradient.float()
+    )
+    for actual_gradient, expected_gradient in zip(
+        actual_gradients, expected_gradients, strict=True
+    ):
+        assert_close(actual_gradient, expected_gradient)

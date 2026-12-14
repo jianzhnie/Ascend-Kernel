@@ -36,7 +36,7 @@ ascend-kernel = "ascendkernel.cli:main"
 Homepage = "https://github.com/jianzhnie/AscendKernel"
 
 [tool.setuptools.packages.find]
-include = ["ascendkernel*"]
+include = ["ascendkernel*", "validation*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -54,7 +54,7 @@ target-version = "py310"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ascendkernel", "tests", "benchmarks", "examples"]
+known-first-party = ["ascendkernel", "validation", "tests", "benchmarks", "examples"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["F811", "E402"]

@@ -1,0 +1,43 @@
+schema_version: 1
+platform:
+  soc: Ascend910_9392
+  logical_devices: 8
+  chips_per_npu: 2
+  driver: 26.0.rc3
+  firmware: 9.0.0.3.220
+  cann: 9.1.0
+  compiler: clang 15.0.5
+  torch: 2.14.0+cpu
+  torch_npu: 2.14.0
+  triton: 3.5.0
+  triton_ascend: 3.2.1
+  image_digest: sha256:3517e09426708aad1fcc8f04e005341bd2e6dc79c2e8326718b93de27daabe06
+capabilities:
+  bf16_matmul:
+    status: verified
+    evidence: reports/T00/bf16_matmul_probe.log
+  fp32_accumulation:
+    status: unknown
+    evidence: null
+  int8:
+    status: unknown
+    evidence: null
+  grouped_matmul:
+    status: unknown
+    evidence: null
+  hccl:
+    status: unknown
+    evidence: null
+  shmem:
+    status: unknown
+    evidence: null
+  rdma:
+    status: unknown
+    evidence: null
+  native_deepgemm_ascend:
+    status: unknown
+    evidence: upstream requires Ascend 950 and CANN 9.3.0; no 910C build probe
+validation_node:
+  address: 10.1.0.12
+  container: hyper-parallel-cann9.1-env
+  host_process_check: reports/T00/selected_node_npu_smi.log

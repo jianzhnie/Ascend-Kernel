@@ -10,6 +10,8 @@ from ascendkernel.triton import (
     dequantize_paged_kv_cache,
     dsa_decode,
     dsa_prefill,
+    flash_attention,
+    paged_attention,
     quantize_paged_kv_cache,
     quantized_dsa_decode,
     read_paged_kv_cache,
@@ -114,3 +116,26 @@ def test_dsa_prefill_and_decode() -> None:
         indices,
     )
     assert_close(quantized_actual, quantized_expected)
+
+
+def test_paged_attention_matches_contiguous_across_page_boundaries() -> None:
+    query = random_tensor((2, 5, 2, 8), torch.bfloat16, 630)
+    key = random_tensor((2, 5, 1, 8), torch.bfloat16, 631)
+    value = random_tensor((2, 5, 1, 8), torch.bfloat16, 632)
+    block_table = torch.tensor([[2, 0, 1], [1, 2, 0]], device="npu")
+    key_cache = torch.zeros((2, 3, 1, 2, 8), dtype=torch.bfloat16, device="npu")
+    value_cache = torch.zeros_like(key_cache)
+    key_cache, value_cache = write_paged_kv_cache(
+        key_cache,
+        value_cache,
+        key,
+        value,
+        block_table,
+        torch.arange(5, device="npu").expand(2, 5),
+    )
+    sequence_lengths = torch.tensor([5, 5], dtype=torch.int32, device="npu")
+    actual = paged_attention(
+        query, key_cache, value_cache, block_table, sequence_lengths
+    )
+    expected = flash_attention(query, key, value, is_causal=True)
+    assert_close(actual, expected)

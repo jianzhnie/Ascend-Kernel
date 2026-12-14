@@ -228,3 +228,8 @@ __marimo__/
 # Local benchmark and profiling output
 benchmark-results/
 profiling/
+.triton-cxx20
+*.txt
+*.log
+*.json
+reports/

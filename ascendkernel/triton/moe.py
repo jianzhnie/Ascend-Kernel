@@ -45,8 +45,10 @@ def moe_token_permute(
     """
     require_backend()
     validate_routing_inputs(hidden_states, topk_indices, num_experts)
-    sorted_experts, sorted_indices = torch.sort(topk_indices.flatten())
-    expert_row_counts = torch.bincount(sorted_experts, minlength=num_experts)
+    sorted_experts, sorted_indices = torch.sort(
+        topk_indices.flatten().float(), stable=True
+    )
+    expert_row_counts = torch.bincount(sorted_experts.long(), minlength=num_experts)
     repeated_states = hidden_states.repeat_interleave(topk_indices.shape[1], dim=0)
     permuted_states = repeated_states.index_select(0, sorted_indices)
     return permuted_states, sorted_indices, expert_row_counts
@@ -80,7 +82,7 @@ def moe_token_unpermute(
             raise ValueError("topk_weights must be on the permuted states' NPU")
         if not topk_weights.is_contiguous():
             raise ValueError("topk_weights must be contiguous")
-    inverse_indices = torch.argsort(sorted_indices)
+    inverse_indices = torch.argsort(sorted_indices.float(), stable=True)
     token_count = sorted_indices.numel() // topk
     hidden_size = permuted_states.shape[-1]
     gathered = permuted_states.index_select(0, inverse_indices)
