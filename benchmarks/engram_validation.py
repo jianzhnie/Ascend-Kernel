@@ -13,6 +13,7 @@ from validation.benchmark import measure_latency
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--backend", choices=("cann", "native"), default="cann")
     parser.add_argument("--rows", type=int, default=4096)
     parser.add_argument("--hidden", type=int, default=256)
     parser.add_argument("--indices", type=int, default=1024)
@@ -35,13 +36,15 @@ def main() -> int:
         device=device,
         generator=generator,
     )
-    actual = engram_lookup(table, indices)
+    actual = engram_lookup(table, indices, backend=arguments.backend)
     expected = engram_lookup(table, indices, backend="reference").to(device)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    statistics = measure_latency(lambda: engram_lookup(table, indices), "npu")
+    statistics = measure_latency(
+        lambda: engram_lookup(table, indices, backend=arguments.backend), "npu"
+    )
     payload = {
         "operator": "engram_lookup",
-        "backend": "cann",
+        "backend": arguments.backend,
         "rows": arguments.rows,
         "hidden_size": arguments.hidden,
         "index_count": arguments.indices,

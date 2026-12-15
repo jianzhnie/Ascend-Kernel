@@ -10,6 +10,7 @@ import torch
 from ascendkernel.backends.gemm import select_gemm_backend
 from validation.benchmark import measure_latency
 from validation.comparator import assert_numerically_close, load_tolerance
+from validation.contracts.common import is_finite
 from validation.evidence import EvidenceReport, write_evidence
 from validation.gradcheck import check_dense_gemm_gradients
 from validation.inputs import make_gemm_inputs
@@ -193,3 +194,24 @@ def test_latency_comparison_rejects_invalid_inputs(
 ) -> None:
     with pytest.raises(ValueError):
         compare_latency(baseline, candidate, budget)
+
+
+def test_finite_cache_tracks_tensor_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    original_isfinite = torch.isfinite
+
+    def tracked_isfinite(input_tensor: torch.Tensor) -> torch.Tensor:
+        calls.append(input_tensor._version)
+        return original_isfinite(input_tensor)
+
+    monkeypatch.setattr(torch, "isfinite", tracked_isfinite)
+    input_tensor = torch.ones((2, 3))
+    assert is_finite(input_tensor)
+    assert is_finite(input_tensor)
+    assert len(calls) == 1
+    input_tensor.add_(1)
+    assert is_finite(input_tensor)
+    assert len(calls) == 2
+    input_tensor[0, 0] = float("nan")
+    assert not is_finite(input_tensor)
+    assert len(calls) == 3

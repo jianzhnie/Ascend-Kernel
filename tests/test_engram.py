@@ -32,8 +32,20 @@ def test_reference_repeated_lookup_gradient() -> None:
 
 @pytest.mark.npu
 @pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
-def test_cann_repeated_lookup_gradient() -> None:
-    check_repeated_lookup_gradient("cann", torch.device("npu"))
+@pytest.mark.parametrize("backend", ["cann", "native"])
+def test_npu_repeated_lookup_gradient(backend: str) -> None:
+    check_repeated_lookup_gradient(backend, torch.device("npu"))
+
+
+@pytest.mark.npu
+@pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
+def test_native_empty_lookup_gradient() -> None:
+    table = torch.randn((3, 5), dtype=torch.bfloat16, device="npu").requires_grad_()
+    indices = torch.empty((0, 2), dtype=torch.int64, device="npu")
+    output = engram_lookup(table, indices, backend="native")
+    gradient = torch.autograd.grad(output.sum(), table)[0]
+    assert output.shape == (0, 2, 5)
+    torch.testing.assert_close(gradient, torch.zeros_like(table), rtol=0, atol=0)
 
 
 @pytest.mark.npu

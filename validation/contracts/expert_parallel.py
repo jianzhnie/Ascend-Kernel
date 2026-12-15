@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import torch
 
+from validation.contracts.common import is_finite
+
 
 @dataclass(frozen=True, kw_only=True)
 class RoutingContract:
@@ -37,10 +39,7 @@ class RoutingContract:
             raise ValueError("input and routing tensors must be contiguous")
         if expert_count <= 0:
             raise ValueError("expert_count must be positive")
-        if (
-            not torch.isfinite(input_tensor).all()
-            or not torch.isfinite(routing_weights).all()
-        ):
+        if not is_finite(input_tensor) or not is_finite(routing_weights):
             raise ValueError("input and routing weights must be finite")
         valid_indices = expert_indices[expert_indices >= 0]
         if valid_indices.numel() and int(valid_indices.max()) >= expert_count:

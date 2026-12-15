@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import torch
 
+from validation.contracts.common import is_finite
+
 
 @dataclass(frozen=True, kw_only=True)
 class GemmContract:
@@ -29,7 +31,7 @@ class GemmContract:
             raise ValueError(
                 "input_tensor and weight must be contiguous row-major tensors"
             )
-        if not torch.isfinite(input_tensor).all() or not torch.isfinite(weight).all():
+        if not is_finite(input_tensor) or not is_finite(weight):
             raise ValueError("input_tensor and weight must contain only finite values")
 
 
@@ -77,5 +79,5 @@ class GroupedGemmContract:
             or int(group_sizes.sum()) != input_tensor.shape[0]
         ):
             raise ValueError("group_sizes must be non-negative and sum to total tokens")
-        if not torch.isfinite(input_tensor).all() or not torch.isfinite(weight).all():
+        if not is_finite(input_tensor) or not is_finite(weight):
             raise ValueError("input_tensor and weight must contain only finite values")
