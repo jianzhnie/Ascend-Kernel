@@ -20,6 +20,7 @@ from ascendkernel.distributed.communication import (
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--steps", type=int, default=10)
+    parser.add_argument("--backend", choices=("cann", "native"), default="cann")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     arguments = parser.parse_args()
@@ -28,7 +29,7 @@ def main() -> int:
     device = torch.device("npu", local_rank)
     torch.manual_seed(42)
     config = MiniMoeConfig()
-    model = MiniMoeTransformer(config, backend="cann").to(device)
+    model = MiniMoeTransformer(config, backend=arguments.backend).to(device)
     distributed_model = DistributedDataParallel(model, device_ids=[local_rank])
     optimizer = torch.optim.SGD(distributed_model.parameters(), lr=0.01, momentum=0.9)
     input_ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.int64, device=device)
@@ -54,7 +55,7 @@ def main() -> int:
             arguments.checkpoint,
         )
     distributed.barrier()
-    restored_model = MiniMoeTransformer(config, backend="cann").to(device)
+    restored_model = MiniMoeTransformer(config, backend=arguments.backend).to(device)
     checkpoint = torch.load(arguments.checkpoint, weights_only=False)
     restored_model.load_state_dict(checkpoint["model"])
     restored_model.eval()
@@ -68,7 +69,7 @@ def main() -> int:
     torch.npu.synchronize()
     if rank == 0:
         payload = {
-            "backend": "cann_hccl_ddp",
+            "backend": f"{arguments.backend}_hccl_ddp",
             "world_size": world_size,
             "steps": arguments.steps,
             "seed": 42,

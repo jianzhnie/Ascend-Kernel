@@ -34,7 +34,7 @@ def main() -> int:
         dtype=torch.bfloat16,
         device=device,
         generator=generator,
-    )
+    ).requires_grad_()
     expert_count = 4 * world_size
     expert_indices = torch.randint(
         0,
@@ -45,7 +45,7 @@ def main() -> int:
         generator=generator,
     )
     routing_weights = torch.rand(
-        (arguments.tokens, 2), device=device, generator=generator
+        (arguments.tokens, 2), device=device, generator=generator, requires_grad=True
     )
 
     def forward() -> torch.Tensor:
@@ -60,6 +60,19 @@ def main() -> int:
     statistics = measure_latency(
         forward, "npu", warmup_iterations=5, measured_iterations=20
     )
+    output_gradient = torch.randn(
+        output.shape, dtype=output.dtype, device=device, generator=generator
+    )
+
+    def forward_and_backward() -> torch.Tensor:
+        combined = forward()
+        return torch.autograd.grad(
+            combined, (input_tensor, routing_weights), output_gradient
+        )[0]
+
+    backward_statistics = measure_latency(
+        forward_and_backward, "npu", warmup_iterations=5, measured_iterations=20
+    )
     if rank == 0:
         payload = {
             "operator": "distributed_dispatch_combine",
@@ -72,6 +85,7 @@ def main() -> int:
             "topk": 2,
             "seed": 42,
             "latency": asdict(statistics),
+            "forward_backward_latency": asdict(backward_statistics),
         }
         arguments.output.parent.mkdir(parents=True, exist_ok=True)
         arguments.output.write_text(json.dumps(payload, indent=2) + "\n")

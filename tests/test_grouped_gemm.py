@@ -6,6 +6,11 @@ import pytest
 import torch
 
 from ascendkernel.api.grouped_gemm import grouped_gemm
+from ascendkernel.backends.grouped_gemm import (
+    CannGroupedGemmBackend,
+    NativeGroupedGemmBackend,
+    select_grouped_gemm_backend,
+)
 from validation.comparator import assert_numerically_close, load_tolerance
 
 TOLERANCE = load_tolerance(Path("configs/tolerances/bf16_gemm_v2.json"))
@@ -127,3 +132,53 @@ def test_rejects_invalid_group_sizes(group_sizes: torch.Tensor) -> None:
     weight = torch.zeros((2, 4, 3), dtype=torch.bfloat16)
     with pytest.raises(ValueError, match="group_sizes"):
         grouped_gemm(input_tensor, weight, group_sizes, backend="reference")
+
+
+def test_auto_npu_selection_prefers_measured_cann_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        CannGroupedGemmBackend, "is_available", lambda self, device_type: True
+    )
+    monkeypatch.setattr(
+        NativeGroupedGemmBackend, "is_available", lambda self, device_type: True
+    )
+    backend = select_grouped_gemm_backend("auto", "npu", strict=True)
+    assert isinstance(backend, CannGroupedGemmBackend)
+    assert isinstance(
+        select_grouped_gemm_backend("native", "npu", strict=True),
+        NativeGroupedGemmBackend,
+    )
+
+
+@pytest.mark.npu
+@pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable")
+@pytest.mark.parametrize("backend", ["cann", "native"])
+def test_npu_group_sizes_match_cpu_group_sizes(backend: str) -> None:
+    generator = torch.Generator(device="npu").manual_seed(42)
+    input_tensor = torch.randn(
+        (6, 7), dtype=torch.bfloat16, device="npu", generator=generator
+    ).requires_grad_()
+    weight = torch.randn(
+        (4, 5, 7), dtype=torch.bfloat16, device="npu", generator=generator
+    ).requires_grad_()
+    group_sizes = torch.tensor([2, 0, 3, 1], dtype=torch.int64)
+    output_gradient = torch.randn(
+        (6, 5), dtype=torch.bfloat16, device="npu", generator=generator
+    )
+    expected_output = grouped_gemm(
+        input_tensor, weight, group_sizes, backend=backend, strict=True
+    )
+    expected_gradients = torch.autograd.grad(
+        expected_output, (input_tensor, weight), output_gradient
+    )
+    actual_output = grouped_gemm(
+        input_tensor, weight, group_sizes.npu(), backend=backend, strict=True
+    )
+    actual_gradients = torch.autograd.grad(
+        actual_output, (input_tensor, weight), output_gradient
+    )
+    torch.testing.assert_close(actual_output, expected_output, rtol=0, atol=0)
+    for actual, expected in zip(actual_gradients, expected_gradients, strict=True):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.npu.synchronize()

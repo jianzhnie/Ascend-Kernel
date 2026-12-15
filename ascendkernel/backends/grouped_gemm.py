@@ -6,7 +6,7 @@ import torch
 
 from ascendkernel.backends.native_gemm import NativeGemmBackend
 from ascendkernel.triton.matmul import (
-    grouped_gemm_forward,
+    grouped_gemm_forward_validated,
     grouped_gemm_weight_backward,
 )
 
@@ -200,7 +200,7 @@ class NativeGroupedGemmBackend:
         group_sizes: torch.Tensor,
     ) -> torch.Tensor:
         if min(input_tensor.shape[0], input_tensor.shape[1], weight.shape[1]) != 0:
-            return grouped_gemm_forward(
+            return grouped_gemm_forward_validated(
                 input_tensor, weight.transpose(1, 2).contiguous(), group_sizes
             )
         outputs = []
@@ -225,7 +225,7 @@ class NativeGroupedGemmBackend:
             min(output_gradient.shape[0], output_gradient.shape[1], weight.shape[2])
             != 0
         ):
-            return grouped_gemm_forward(
+            return grouped_gemm_forward_validated(
                 output_gradient.contiguous(), weight, group_sizes
             )
         input_gradients = []
@@ -277,7 +277,7 @@ def select_grouped_gemm_backend(
         "reference": (reference_backend,),
         "cann": (cann_backend,),
         "native": (native_backend,) if strict else (native_backend, cann_backend),
-        "auto": (native_backend, cann_backend)
+        "auto": (cann_backend, native_backend)
         if device_type == "npu"
         else (reference_backend,),
     }[requested]

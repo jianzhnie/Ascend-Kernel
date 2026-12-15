@@ -251,6 +251,45 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     return output
 
 
+def grouped_gemm_forward_validated(
+    left: torch.Tensor,
+    right: torch.Tensor,
+    group_row_counts: torch.Tensor,
+) -> torch.Tensor:
+    """Execute M-grouped GEMM after the public contract has been validated."""
+    require_backend()
+    cumulative_rows = torch.zeros(
+        right.shape[0] + 1, dtype=torch.int64, device=left.device
+    )
+    cumulative_rows[1:] = group_row_counts.to(left.device).cumsum(0)
+    output = torch.empty(
+        (left.shape[0], right.shape[2]), dtype=left.dtype, device=left.device
+    )
+    row_tile_count = triton.cdiv(left.shape[0], 64)
+    grid = (
+        row_tile_count * triton.cdiv(right.shape[2], 128),
+        right.shape[0],
+    )
+    grouped_gemm_kernel[grid](
+        left,
+        right,
+        cumulative_rows,
+        output,
+        left.shape[0],
+        right.shape[2],
+        left.shape[1],
+        left.stride(0),
+        right.stride(0),
+        right.stride(1),
+        output.stride(0),
+        row_tile_count,
+        BLOCK_ROWS=64,
+        BLOCK_COLUMNS=128,
+        BLOCK_REDUCTION=64,
+    )
+    return output
+
+
 def grouped_gemm_forward(
     left: torch.Tensor,
     right: torch.Tensor,
@@ -291,36 +330,7 @@ def grouped_gemm_forward(
         raise ValueError("group_row_counts entries must be non-negative")
     if int(counts.sum()) != left.shape[0]:
         raise ValueError("group_row_counts must sum to left.shape[0]")
-    cumulative_rows = torch.zeros(
-        right.shape[0] + 1, dtype=torch.int64, device=left.device
-    )
-    cumulative_rows[1:] = counts.to(left.device).cumsum(0)
-    output = torch.empty(
-        (left.shape[0], right.shape[2]), dtype=left.dtype, device=left.device
-    )
-    row_tile_count = triton.cdiv(left.shape[0], 64)
-    grid = (
-        row_tile_count * triton.cdiv(right.shape[2], 128),
-        right.shape[0],
-    )
-    grouped_gemm_kernel[grid](
-        left,
-        right,
-        cumulative_rows,
-        output,
-        left.shape[0],
-        right.shape[2],
-        left.shape[1],
-        left.stride(0),
-        right.stride(0),
-        right.stride(1),
-        output.stride(0),
-        row_tile_count,
-        BLOCK_ROWS=64,
-        BLOCK_COLUMNS=128,
-        BLOCK_REDUCTION=64,
-    )
-    return output
+    return grouped_gemm_forward_validated(left, right, group_row_counts)
 
 
 def grouped_gemm_weight_backward(

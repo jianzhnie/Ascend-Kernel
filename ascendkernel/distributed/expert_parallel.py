@@ -106,6 +106,7 @@ class DistributedDispatchFunction(torch.autograd.Function):
         context: torch.autograd.function.FunctionCtx, output_gradient: torch.Tensor
     ) -> tuple[torch.Tensor, None]:
         layout: DistributedLayout = context.layout
+        torch.npu.current_stream().synchronize()
         valid_gradient = restore_source_order(output_gradient, layout)
         input_gradient = torch.zeros(
             (layout.assignments.token_count, output_gradient.shape[1]),
@@ -156,6 +157,7 @@ class DistributedCombineFunction(torch.autograd.Function):
             valid_gradient.dtype
         )
         sorted_gradient = weighted_gradient.index_select(0, layout.destination_order)
+        torch.npu.current_stream().synchronize()
         expert_output_gradient = exchange_rows(
             sorted_gradient, layout.send_counts, layout.receive_counts
         )

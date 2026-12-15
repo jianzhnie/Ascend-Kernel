@@ -50,9 +50,10 @@ def grouped_gemm(
 ) -> torch.Tensor:
     """Multiply packed token groups by expert weights using FP32 NPU accumulation.
 
-    input_tensor is [total_tokens, K], weight is [experts, N, K], and CPU int64
-    group_sizes contains one non-negative token count per expert. The result is
-    [total_tokens, N]. Inputs are never mutated and expert order is preserved.
+    input_tensor is [total_tokens, K], weight is [experts, N, K], and int64
+    group_sizes contains one non-negative token count per expert on CPU or the same NPU.
+    The result is [total_tokens, N]. Inputs are never mutated and expert order is
+    preserved.
     """
     GroupedGemmContract().validate(input_tensor, weight, group_sizes)
     return GroupedGemmFunction.apply(input_tensor, weight, group_sizes, backend, strict)

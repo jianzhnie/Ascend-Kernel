@@ -33,6 +33,8 @@ def check_task_evidence(repository_root: Path) -> list[str]:
             issues.append(f"{task_id}: tests were not executed")
         if tests and tests.get("failed") != 0:
             issues.append(f"{task_id}: failed tests are present")
+        if tests and tests.get("required_skipped") != 0:
+            issues.append(f"{task_id}: required tests were skipped")
         artifacts = payload.get("artifacts")
         if not isinstance(artifacts, list):
             issues.append(f"{task_id}: artifacts are missing")

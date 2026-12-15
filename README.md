@@ -69,6 +69,28 @@ normalized.sum().backward()
 
 输入契约、昇腾官方文档、DeepSeek 开源实现链接及测试方法见[核心算子参考](docs/developer_reference/operator_references.md)。训练与推理基础设施的可移植算子清单和实施顺序见[算子移植规划](docs/developer_reference/portable_operator_roadmap.md)。阶段一、二、四的实现证据、验收标准和未覆盖项见[交付记录](docs/developer_reference/stage_four_delivery.md)。
 
+## Ascend 910C 训练推理统一接口
+
+`ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
+
+```python
+from ascendkernel.api import gemm, grouped_gemm, k_grouped_gemm, masked_grouped_gemm
+from ascendkernel.api.dsa import lightning_indexer_sparse_mla
+
+output = gemm(input_npu, weight_npu, backend="native", strict=True)
+packed = grouped_gemm(input_npu, expert_weights, group_sizes, backend="native")
+per_expert = k_grouped_gemm(input_npu, padded_weights, k_group_sizes, backend="native")
+masked = masked_grouped_gemm(padded_input_npu, expert_weights, valid_rows, backend="native")
+```
+
+- Dense/M-grouped/K-grouped/Masked GEMM 均提供 BF16 Forward、dX、dW。K-grouped 权重采用 `[experts,max_K,N]` Padded 布局，仅前 `K_e` 行有效，dW 在 `K_e` 后补零；Masked GMM 的无效行不影响输出和梯度。
+- DSA 提供 Score-TopK 及 Score-TopK-Sparse MLA 组合，支持固定索引的 Q/K/权重梯度；组合接口不宣称单 Kernel 融合。
+- `all_reduce_gemm_overlap_train` 提供 HCCL 通算重叠 Forward、局部 dX 和跨 Rank dW 归约。
+- 当前仅验证 ND 连续布局；NZ 为 `unsupported`。INT8 QuantMatmul 仅限已测契约，FP8/FP4 为量化—反量化参考路径，不宣称原生低精度指令。
+- Native 在部分 Shape 仍慢于 CANN，具体收益和失败候选以本地 Evidence 为准，不以接口存在推断性能优势。
+
+完整回归使用 `python -m pytest -q`；分布式用例需通过 `torchrun` 单独执行。实机任务状态、限制和复现命令见 `docs/ascend910c_agent_execution_plan.md`，报告仅保存在本地 `reports/`，不纳入提交。
+
 ## 开发规范
 
 完整规范见 [开发指南](docs/developer_reference/contribution_guide.md) 和 [编码规范](.agent/skills/code-review/coding-style.md)。

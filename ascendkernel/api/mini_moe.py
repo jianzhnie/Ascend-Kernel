@@ -170,7 +170,7 @@ class MiniMoeTransformer(torch.nn.Module):
             expert_order = torch.argsort(assignments.expert_ids, stable=True)
             group_sizes = torch.bincount(
                 assignments.expert_ids, minlength=self.config.expert_count
-            ).cpu()
+            )
             packed_input = expanded.index_select(0, expert_order)
             up_output = grouped_gemm(
                 packed_input,

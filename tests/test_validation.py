@@ -13,6 +13,8 @@ from validation.comparator import assert_numerically_close, load_tolerance
 from validation.evidence import EvidenceReport, write_evidence
 from validation.gradcheck import check_dense_gemm_gradients
 from validation.inputs import make_gemm_inputs
+from validation.performance import compare_latency
+from validation.release import check_task_evidence
 from validation.trace import AssignmentID, replay_dense_gemm_trace, validate_assignments
 
 TOLERANCE_PATH = Path("configs/tolerances/bf16_gemm.json")
@@ -143,3 +145,51 @@ def test_evidence_generator_accepts_real_results_and_rejects_false_verified(
     ):
         with pytest.raises(ValueError):
             write_evidence(replace(report, **{field_name: invalid_value}), output_path)
+
+
+def test_release_gate_rejects_required_skips(tmp_path: Path) -> None:
+    payload = {
+        "status": "VERIFIED",
+        "tests": {"executed": True, "failed": 0, "required_skipped": 0},
+        "artifacts": [],
+    }
+    for task_id in (
+        "T00",
+        "T01",
+        "T02",
+        "T10",
+        "T11",
+        "T12",
+        "T20",
+        "T30",
+        "T31",
+        "T32",
+    ):
+        task_directory = tmp_path / "reports" / task_id
+        task_directory.mkdir(parents=True)
+        (task_directory / "evidence.json").write_text(json.dumps(payload))
+    assert check_task_evidence(tmp_path) == []
+    payload["tests"]["required_skipped"] = 1
+    (tmp_path / "reports" / "T00" / "evidence.json").write_text(json.dumps(payload))
+    assert check_task_evidence(tmp_path) == ["T00: required tests were skipped"]
+
+
+def test_latency_comparison_applies_explicit_regression_budget() -> None:
+    improvement = compare_latency(679.2475, 591.2435)
+    assert improvement.accepted
+    assert improvement.speedup > 1
+    assert compare_latency(100, 105).accepted
+    regression = compare_latency(100, 105.01)
+    assert not regression.accepted
+    assert regression.regression_percent > 5
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "budget"),
+    [(0, 1, 5), (1, 0, 5), (1, float("nan"), 5), (1, 1, -1)],
+)
+def test_latency_comparison_rejects_invalid_inputs(
+    baseline: float, candidate: float, budget: float
+) -> None:
+    with pytest.raises(ValueError):
+        compare_latency(baseline, candidate, budget)

@@ -113,6 +113,38 @@ def all_reduce_gemm_overlap(
     return torch.cat(outputs, dim=0)
 
 
+class AllReduceGemmOverlapFunction(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        context: torch.autograd.function.FunctionCtx,
+        left: torch.Tensor,
+        right: torch.Tensor,
+        chunk_count: int,
+    ) -> torch.Tensor:
+        context.save_for_backward(left, right)
+        context.chunk_count = chunk_count
+        return all_reduce_gemm_overlap(left, right, chunk_count)
+
+    @staticmethod
+    def backward(
+        context: torch.autograd.function.FunctionCtx, output_gradient: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, None]:
+        left, right = context.saved_tensors
+        output_gradient = output_gradient.contiguous()
+        input_gradient = gemm(output_gradient, right.t().contiguous())
+        weight_gradient = gemm(left.t().contiguous(), output_gradient)
+        torch.npu.synchronize()
+        distributed.all_reduce(weight_gradient, op=distributed.ReduceOp.SUM)
+        return input_gradient, weight_gradient, None
+
+
+def all_reduce_gemm_overlap_train(
+    left: torch.Tensor, right: torch.Tensor, chunk_count: int = 2
+) -> torch.Tensor:
+    """Overlap sharded AllReduce with GEMM and reduce shared-weight gradients."""
+    return AllReduceGemmOverlapFunction.apply(left, right, chunk_count)
+
+
 def rank_environment() -> tuple[int, int, int]:
     """Read rank, world size, and local rank from standard environment variables."""
     return (

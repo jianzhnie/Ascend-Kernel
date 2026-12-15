@@ -20,11 +20,17 @@ capabilities:
     status: unknown
     evidence: null
   int8:
-    status: unknown
-    evidence: null
+    status: verified
+    evidence: reports/T41/evidence.json
+  fp8:
+    status: unsupported
+    evidence: reports/T41/evidence.json
   grouped_matmul:
     status: verified
     evidence: reports/T10/grouped_native_fused_benchmark.json
+  nz_matmul:
+    status: unsupported
+    evidence: reports/T00/nz_format_probe.json
   hccl:
     status: verified
     evidence: reports/T11/cann_hccl_ep2_current_benchmark.json
@@ -33,7 +39,7 @@ capabilities:
     evidence: null
   rdma:
     status: unknown
-    evidence: null
+    evidence: reports/T11/multinode_current_failure.json
   native_deepgemm_ascend:
     status: unknown
     evidence: upstream requires Ascend 950 and CANN 9.3.0; no 910C build probe

@@ -3,7 +3,11 @@
 import pytest
 import torch
 
-from ascendkernel.backends.gemm import select_gemm_backend
+from ascendkernel.backends.gemm import (
+    CannGemmBackend,
+    NativeGemmBackend,
+    select_gemm_backend,
+)
 
 
 def test_reference_backend_computes_hand_checked_product() -> None:
@@ -30,3 +34,17 @@ def test_auto_cpu_selection_uses_reference() -> None:
 def test_unavailable_native_backend_fails_visibly() -> None:
     with pytest.raises(RuntimeError, match="no fallback"):
         select_gemm_backend("native", "cpu", strict=True)
+
+
+def test_auto_npu_selection_prefers_measured_cann_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(CannGemmBackend, "is_available", lambda self, device_type: True)
+    monkeypatch.setattr(
+        NativeGemmBackend, "is_available", lambda self, device_type: True
+    )
+    backend = select_gemm_backend("auto", "npu", strict=True)
+    assert isinstance(backend, CannGemmBackend)
+    assert isinstance(
+        select_gemm_backend("native", "npu", strict=True), NativeGemmBackend
+    )

@@ -220,6 +220,7 @@ __marimo__/
 
 # Kernel compiler caches and generated artifacts
 .triton/
+.triton-agent/
 .tilelang/
 *.o
 *.a

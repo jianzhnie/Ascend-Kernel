@@ -92,7 +92,7 @@ def select_gemm_backend(
     requested_backend = Backend(requested)
     if requested_backend == Backend.AUTO:
         candidates = (
-            (Backend.NATIVE, Backend.CANN)
+            (Backend.CANN, Backend.NATIVE)
             if device_type == "npu"
             else (Backend.REFERENCE,)
         )

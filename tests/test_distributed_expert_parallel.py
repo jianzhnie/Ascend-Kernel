@@ -226,3 +226,125 @@ def test_epbuffer_async_concurrent_microbatches() -> None:
     with pytest.raises(RuntimeError, match="destroyed"):
         buffer.dispatch(first_input, expert_indices, routing_weights, world_size * 2)
     destroy_process_group()
+
+
+@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
+@pytest.mark.parametrize("async_stream", [False, True])
+def test_epbuffer_repeated_async_microbatches(async_stream: bool) -> None:
+    rank, world_size, local_rank = rank_environment()
+    initialize_process_group(rank, world_size, local_rank)
+    device = torch.device("npu", local_rank)
+    buffer = EPBuffer(
+        distributed.group.WORLD,
+        num_max_tokens_per_rank=4,
+        hidden=5,
+        num_topk=2,
+        explicitly_destroy=True,
+    )
+    generator = torch.Generator(device=device).manual_seed(200 + rank)
+    expert_indices = torch.tensor(
+        [[rank, world_size - 1], [0, -1], [rank, rank]],
+        dtype=torch.int64,
+        device=device,
+    )
+    routing_weights = torch.tensor(
+        [[0.25, 0.75], [1.0, 0.0], [0.5, 0.5]],
+        dtype=torch.float32,
+        device=device,
+    )
+    previous_event = None
+    for _ in range(8):
+        input_tensor = torch.randn(
+            (3, 5), dtype=torch.bfloat16, device=device, generator=generator
+        )
+        pending_dispatch = buffer.dispatch(
+            input_tensor,
+            expert_indices,
+            routing_weights,
+            world_size * 2,
+            previous_event=previous_event,
+            async_with_compute_stream=async_stream,
+        )
+        expanded, _, _, handle = pending_dispatch.wait()
+        pending_combine = buffer.combine(
+            expanded,
+            handle,
+            routing_weights,
+            async_with_compute_stream=async_stream,
+        )
+        output = pending_combine.wait()[0]
+        valid_weights = routing_weights * (expert_indices >= 0)
+        expected = (input_tensor * valid_weights.sum(dim=1, keepdim=True)).bfloat16()
+        torch.testing.assert_close(output, expected, rtol=2e-2, atol=2e-2)
+        previous_event = pending_combine
+    torch.npu.synchronize()
+    buffer.destroy()
+    destroy_process_group()
+
+
+@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
+def test_epbuffer_async_backward_matches_reference() -> None:
+    rank, world_size, local_rank = rank_environment()
+    initialize_process_group(rank, world_size, local_rank)
+    device = torch.device("npu", local_rank)
+    buffer = EPBuffer(
+        distributed.group.WORLD,
+        num_max_tokens_per_rank=4,
+        hidden=5,
+        num_topk=2,
+        explicitly_destroy=True,
+    )
+    generator = torch.Generator(device=device).manual_seed(300 + rank)
+    input_tensor = torch.randn(
+        (3, 5), dtype=torch.bfloat16, device=device, generator=generator
+    ).requires_grad_()
+    expert_indices = torch.tensor(
+        [[rank, world_size - 1], [0, -1], [rank, rank]],
+        dtype=torch.int64,
+        device=device,
+    )
+    routing_weights = torch.tensor(
+        [[0.25, 0.75], [1.0, 0.0], [0.5, 0.5]],
+        dtype=torch.float32,
+        device=device,
+        requires_grad=True,
+    )
+    pending_dispatch = buffer.dispatch(
+        input_tensor,
+        expert_indices,
+        routing_weights,
+        world_size * 2,
+        async_with_compute_stream=True,
+    )
+    expanded, _, _, handle = pending_dispatch.wait()
+    pending_combine = buffer.combine(
+        expanded, handle, routing_weights, async_with_compute_stream=True
+    )
+    output = pending_combine.wait()[0]
+    output_gradient = torch.randn(
+        output.shape, dtype=output.dtype, device=device, generator=generator
+    )
+    input_gradient, weight_gradient = torch.autograd.grad(
+        output, (input_tensor, routing_weights), output_gradient
+    )
+    reference_input = input_tensor.detach().cpu().double().requires_grad_()
+    reference_weights = routing_weights.detach().cpu().double().requires_grad_()
+    valid_mask = (expert_indices >= 0).cpu()
+    expected = (
+        reference_input * (reference_weights * valid_mask).sum(dim=1, keepdim=True)
+    ).bfloat16()
+    expected_gradients = torch.autograd.grad(
+        expected, (reference_input, reference_weights), output_gradient.cpu().double()
+    )
+    torch.testing.assert_close(
+        output.cpu().double(), expected.double(), rtol=2e-2, atol=2e-2
+    )
+    torch.testing.assert_close(
+        input_gradient.cpu().double(), expected_gradients[0], rtol=2e-2, atol=2e-2
+    )
+    torch.testing.assert_close(
+        weight_gradient.cpu().double(), expected_gradients[1], rtol=2e-2, atol=2e-2
+    )
+    torch.npu.synchronize()
+    buffer.destroy()
+    destroy_process_group()

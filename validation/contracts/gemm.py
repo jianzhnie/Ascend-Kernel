@@ -63,11 +63,15 @@ class GroupedGemmContract:
         if not input_tensor.is_contiguous() or not weight.is_contiguous():
             raise ValueError("input_tensor and weight must be contiguous row-major")
         if (
-            group_sizes.device.type != "cpu"
+            group_sizes.device.type not in ("cpu", "npu")
+            or (
+                group_sizes.device.type == "npu"
+                and group_sizes.device != input_tensor.device
+            )
             or group_sizes.dtype != torch.int64
             or group_sizes.shape != (weight.shape[0],)
         ):
-            raise ValueError("group_sizes must be CPU int64 with one count per expert")
+            raise ValueError("group_sizes must be CPU int64 or match the input NPU")
         if (
             bool((group_sizes < 0).any())
             or int(group_sizes.sum()) != input_tensor.shape[0]
