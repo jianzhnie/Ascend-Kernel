@@ -1,5 +1,8 @@
 #include <ATen/ops/empty.h>
 #include <c10/core/GradMode.h>
+#include <cstdlib>
+#include <string_view>
+#include <torch/csrc/profiler/orchestration/observer.h>
 #include <torch/csrc/utils/pybind.h>
 #include <torch_npu/csrc/core/npu/NPUFunctions.h>
 #include <torch_npu/csrc/core/npu/NPUStream.h>
@@ -25,7 +28,20 @@ py::object geometry(const at::Tensor& left, const at::Tensor& right) {
         (reinterpret_cast<uintptr_t>(left.data_ptr()) | reinterpret_cast<uintptr_t>(right.data_ptr())) % 16) {
         return py::none();
     }
-    return py::make_tuple(left.size(0), right.size(1), left.size(1));
+    return py::make_tuple(left.size(0), right.size(1), left.size(1),
+                          left.get_device(), static_cast<int>(type));
+}
+
+py::tuple find_plan(const at::Tensor& left, const at::Tensor& right, const py::dict& plans) {
+    auto key = geometry(left, right);
+    if (key.is_none()) {
+        return py::tuple();
+    }
+    PyObject* plan = PyDict_GetItemWithError(plans.ptr(), key.ptr());
+    if (!plan && PyErr_Occurred()) {
+        throw py::error_already_set();
+    }
+    return plan ? py::reinterpret_borrow<py::tuple>(plan) : py::tuple();
 }
 
 at::Tensor cube(const at::Tensor& left, const at::Tensor& right, uintptr_t entry,
@@ -44,8 +60,8 @@ at::Tensor cube(const at::Tensor& left, const at::Tensor& right, uintptr_t entry
     return output;
 }
 
-at::Tensor tilelang(const at::Tensor& left, const at::Tensor& right, uintptr_t entry,
-                    int64_t first, int64_t second, int64_t third) {
+at::Tensor launch_tilelang(const at::Tensor& left, const at::Tensor& right, uintptr_t entry,
+                           int64_t first, int64_t second, int64_t third) {
     auto output = at::empty({left.size(0), right.size(1)}, left.options());
     auto stream = c10_npu::getCurrentNPUStream(left.get_device()).stream(false);
     // The output belongs to this stream. Capture its address, not the tensor:
@@ -60,15 +76,38 @@ at::Tensor tilelang(const at::Tensor& left, const at::Tensor& right, uintptr_t e
     return output;
 }
 
+py::object tilelang(const at::Tensor& left, const at::Tensor& right, const py::dict& plans) {
+    auto plan = find_plan(left, right, plans);
+    if (plan.size() == 0) {
+        return py::none();
+    }
+    const auto entry = plan[0].cast<uintptr_t>();
+    const auto first = plan[1].cast<int64_t>();
+    const auto second = plan[2].cast<int64_t>();
+    const auto third = plan[3].cast<int64_t>();
+    return py::cast(launch_tilelang(left, right, entry, first, second, third));
+}
+
 // Keep Triton's own generated launcher in charge of its workspace and task queue.
-at::Tensor triton(const at::Tensor& left, const at::Tensor& right, const py::object& run,
-                  const py::object& function, const py::object& metadata, uint32_t blocks) {
+py::object triton(const at::Tensor& left, const at::Tensor& right, const py::dict& plans) {
+    const char* debug = std::getenv("TRITON_DEBUG");
+    if ((debug && std::string_view(debug) == "1") || torch::profiler::impl::profilerEnabled()) {
+        return py::none();
+    }
+    auto plan = find_plan(left, right, plans);
+    if (plan.size() == 0) {
+        return py::none();
+    }
+    auto run = plan[0];
+    auto function = plan[1];
+    auto metadata = plan[2];
+    auto blocks = plan[3];
     auto output = at::empty({left.size(0), right.size(1)}, left.options());
     auto stream = c10_npu::getCurrentNPUStream(left.get_device()).stream(false);
     run(blocks, 1, 1, reinterpret_cast<uintptr_t>(stream), function, metadata, py::none(), py::none(),
         py::none(), reinterpret_cast<uintptr_t>(left.data_ptr()), reinterpret_cast<uintptr_t>(right.data_ptr()),
         reinterpret_cast<uintptr_t>(output.data_ptr()));
-    return output;
+    return py::cast(std::move(output));
 }
 
 }  // namespace
@@ -76,6 +115,7 @@ at::Tensor triton(const at::Tensor& left, const at::Tensor& right, const py::obj
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("geometry", &geometry);
     module.def("cube", &cube);
+    module.def("launch_tilelang", &launch_tilelang);
     module.def("tilelang", &tilelang);
     module.def("triton", &triton);
 }

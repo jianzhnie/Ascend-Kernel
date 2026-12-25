@@ -2,7 +2,8 @@
 
 from functools import partial
 
+from ascendkernel.tilelang import gemm
 from ascendkernel.tilelang.runtime import program
 from validation import llm
 
-candidates = partial(llm.candidates, program=program)
+candidates = partial(llm.candidates, program=program, gemm=gemm)

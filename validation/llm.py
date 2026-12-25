@@ -19,9 +19,10 @@ from ascendkernel.llm.runtime import Program, bind
 from validation.raw_examples import TensorOperation
 
 
-def candidates(dtype: torch.dtype, program: Program) -> dict[str, TensorOperation]:
+def candidates(
+    dtype: torch.dtype, program: Program, gemm: TensorOperation
+) -> dict[str, TensorOperation]:
     bmm = bind(matmul.bmm, program)
-    gemm = bind(matmul.gemm, program)
     grouped_gemm = bind(matmul.grouped_gemm, program)
     linear = bind(matmul.linear, program)
     projections = bind(matmul.projections, program)

@@ -19,33 +19,31 @@ except ImportError:
 
 # Keep only executable launchers. Inputs, outputs and ACL streams belong to each call.
 runners = {}
+gemm_plans: dict[tuple[int, ...], tuple] = {}
 
 
 def cached_gemm(
-    host: ModuleType,
-    kernel,
-    grid: tuple[int, int, int],
-    constants: tuple,
-    left: torch.Tensor,
-    right: torch.Tensor,
+    host: ModuleType, kernel, left: torch.Tensor, right: torch.Tensor
 ) -> torch.Tensor | None:
-    """Keep compilation, tracing and unaligned buffers on the ordinary Triton path."""
+    """Respect hooks even on a plan hit after profiling has been enabled."""
     if (
-        current_stream is None
-        or getattr(kernel, "pre_run_hooks", True)
+        not gemm_plans
+        or kernel.pre_run_hooks
         or CompiledKernel.launch_enter_hook is not None
         or CompiledKernel.launch_exit_hook is not None
-        or torch.autograd._profiler_enabled()
-        or os.environ.get("TRITON_DEBUG") == "1"
     ):
         return None
-    cached = runners.get((kernel, left.device, left.dtype, grid, constants))
-    if cached is None or cached[1] is None:
-        return None
-    return host.triton(left, right, *cached[1], grid[0])
+    return host.triton(left, right, gemm_plans)
 
 
-def launch(kernel, grid: tuple[int, int, int], tensors: tuple, constants: tuple):
+def launch(
+    kernel,
+    grid: tuple[int, int, int],
+    tensors: tuple,
+    constants: tuple,
+    *,
+    gemm_host: ModuleType | None = None,
+):
     """Launch same-dtype buffers with compile-time scalars on the current stream."""
     first = tensors[0]
     device = first.device
@@ -64,17 +62,25 @@ def launch(kernel, grid: tuple[int, int, int], tensors: tuple, constants: tuple)
     cached = runners.get(key)
     if cached is None:
         compiled = kernel[grid](*tensors, *constants)
-        if compiled is not None:
-            if len(runners) >= 256:
-                runners.clear()
-            runner = compiled[grid]
-            dispatch = None
-            # Triton-Ascend 3.2 checks binary handles on every access to compiled.run.
-            if current_stream is not None and triton_version == "3.2.0":
-                dispatch = compiled.run, compiled.function, compiled.packed_metadata
-            runners[key] = runner, dispatch
+        if compiled is None:
+            return
+        if len(runners) >= 256:
+            runners.clear()
+            gemm_plans.clear()
+        runner = compiled[grid]
+        dispatch = None
+        # Triton-Ascend 3.2 checks binary handles on every access to compiled.run.
+        if current_stream is not None and triton_version == "3.2.0":
+            dispatch = compiled.run, compiled.function, compiled.packed_metadata
+        runners[key] = runner, dispatch
+    else:
+        runner, dispatch = cached
+    if gemm_host is not None and dispatch is not None:
+        plan_key = gemm_host.geometry(first, tensors[1])
+        if plan_key is not None:
+            gemm_plans[plan_key] = (*dispatch, grid[0], runner)
+    if cached is None:
         return
-    runner, dispatch = cached
     if current_stream is None:
         runner(*tensors)
         return

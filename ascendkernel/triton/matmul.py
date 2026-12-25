@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from ascendkernel.llm.host import host_projection
+from ascendkernel.llm.host import projection_host
 from ascendkernel.triton.static_launch import cached_gemm, launch
 
 try:
@@ -492,11 +492,9 @@ def projection_tiles(
 def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Return left @ right with FP32 accumulation and autograd support."""
     require_backend()
-    prepared = host_projection(left, right)
-    if prepared is not None:
-        host, rows, columns, depth = prepared
-        grid, constants = projection_tiles(rows, columns, depth, left.dtype)
-        result = cached_gemm(host, gemm_kernel, grid, constants, left, right)
+    host = projection_host(left, right)
+    if host is not None:
+        result = cached_gemm(host, gemm_kernel, left, right)
         if result is not None:
             return result
     validate_matmul_inputs(left, right)
@@ -506,7 +504,7 @@ def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     columns = right.size(1)
     output = left.new_empty((rows, columns))
     grid, constants = projection_tiles(rows, columns, depth, left.dtype)
-    launch(gemm_kernel, grid, (left, right, output), constants)
+    launch(gemm_kernel, grid, (left, right, output), constants, gemm_host=host)
     return output
 
 

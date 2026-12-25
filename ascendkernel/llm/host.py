@@ -33,7 +33,7 @@ def gemm_host() -> ModuleType | None:
         return None
     try:
         return load(
-            name="ascendkernel_gemm_host",
+            name="ascendkernel_gemm_plans",
             sources=[str(Path(__file__).with_name("host.cpp"))],
             extra_include_paths=[str(root / "include")],
             extra_cflags=["-O2", "-fvisibility=hidden"],
@@ -53,22 +53,29 @@ def gemm_host() -> ModuleType | None:
         return None
 
 
-def host_projection(
-    left: torch.Tensor, right: torch.Tensor
-) -> tuple[ModuleType, int, int, int] | None:
-    """Resolve the launch geometry without bypassing tensor subclass dispatch."""
+def projection_host(
+    left: torch.Tensor, right: torch.Tensor, *, initialized: bool = False
+) -> ModuleType | None:
+    """Avoid bypassing tensor subclass dispatch and non-NPU backends."""
     if (
         torch is None
         or type(left) is not torch.Tensor
         or type(right) not in (torch.Tensor, torch.nn.Parameter)
-        or left.device.type != "npu"
+        or (not initialized and left.device.type != "npu")
     ):
         return None
-    host = gemm_host()
+    return gemm_host()
+
+
+def host_projection(
+    left: torch.Tensor, right: torch.Tensor
+) -> tuple[ModuleType, int, int, int] | None:
+    """Resolve the shape for a contiguous inference projection."""
+    host = projection_host(left, right)
     if host is None:
         return None
     shape = host.geometry(left, right)
     if shape is None:
         return None
-    rows, columns, depth = shape
+    rows, columns, depth, _, _ = shape
     return host, rows, columns, depth

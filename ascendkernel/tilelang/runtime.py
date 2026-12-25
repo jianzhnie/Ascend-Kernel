@@ -63,6 +63,9 @@ recording: ContextVar[list[Launch] | None] = ContextVar(
 )
 
 
+projection_plans: dict[tuple[int, ...], tuple] = {}
+
+
 @contextmanager
 def capture_launches() -> Iterator[list[Launch]]:
     launches = []
@@ -202,7 +205,11 @@ class Launcher:
             left: torch.Tensor, right: torch.Tensor, host: ModuleType | None
         ) -> torch.Tensor:
             if host is not None:
-                output = host.tilelang(left, right, entry, first, second, third)
+                if len(projection_plans) >= 256:
+                    projection_plans.clear()
+                key = host.geometry(left, right)
+                projection_plans[key] = (entry, first, second, third, self)
+                output = host.launch_tilelang(left, right, entry, first, second, third)
             else:
                 output = left.new_empty((rows, columns))
                 self.dispatch(
