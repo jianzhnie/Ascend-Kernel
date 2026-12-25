@@ -242,6 +242,10 @@ def test_paired_tuning_summary(tmp_path):
     assert rows[2]["before_gap_vs_raw_us"] == -10
     assert rows[2]["after_ratio_to_raw"] == 0.25
     assert rows[2]["gap_reduction_us"] == 5
+    assert rows[2]["p50_faster_both"] is True
+    assert rows[2]["p95_faster_both"] is False
+    assert rows[2]["p95_speedup"] == 1
+    assert rows[2]["p95_gap_reduction_us"] == 0
     assert rows[0]["vs_before_relative_l2"] == ""
     assert float(rows[3]["vs_before_relative_l2"]) == 0.001
 
@@ -249,10 +253,16 @@ def test_paired_tuning_summary(tmp_path):
     for path, raw_time in zip(files[2:], (14, 16), strict=True):
         shifted = json.loads(path.read_text())
         shifted["raw"]["latency"]["p50_microseconds"] = raw_time
+        shifted["raw"]["latency"]["p95_microseconds"] = 28
+        shifted["triton"]["latency"]["p95_microseconds"] = 20 if raw_time == 14 else 32
         for name in ("triton", "tilelang", "ascendc"):
             shifted[name]["speedup_vs_raw"] = raw_time / 5
         path.write_text(json.dumps(shifted))
-    assert compare()[2]["gap_reduction_us"] == 0
+    changed = compare()[2]
+    assert changed["gap_reduction_us"] == 0
+    assert changed["p95_gap_reduction_us"] == 2
+    assert changed["p95_speedup"] == pytest.approx(30 / 26)
+    assert changed["p95_faster_both"] is False
     for path in files[2:]:
         path.write_text(json.dumps(record))
     for key, value in (
@@ -296,6 +306,8 @@ def test_tuning_report_marks_unavailable_baseline(tmp_path):
     assert rows[2]["speedup"] == rows[2]["vs_before_relative_l2"] == ""
     assert rows[2]["after_p50_us"] == 10.0
     assert rows[2]["gap_reduction_us"] == ""
+    assert rows[2]["p95_speedup"] == rows[2]["p95_gap_reduction_us"] == ""
+    assert rows[2]["p50_faster_both"] == rows[2]["p95_faster_both"] == ""
     assert rows[2]["after_gap_vs_raw_us"] == -10
     assert rows[3]["speedup"] == 1.0
     paths[-1].write_text(json.dumps(records[0]))

@@ -94,9 +94,7 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
             comparison_row(record, allow_missing_triton="triton_unavailable" in record)
             for record in records
         ]
-        raw_medians = [
-            record["raw"]["latency"]["p50_microseconds"] for record in records
-        ]
+        raw_times = [record["raw"]["latency"] for record in records]
         for name in BACKENDS:
             row = {
                 "operator": key[0],
@@ -116,13 +114,13 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                     row[f"{revision}_p50_{i}_us"] = round(timing["p50_microseconds"], 4)
                     row[f"{revision}_p95_{i}_us"] = round(timing["p95_microseconds"], 4)
                 for p in (50, 95):
-                    row[f"{revision}_p{p}_us"] = round(
-                        mean(t[f"p{p}_microseconds"] for t in times), 4
-                    )
-                raw_time = mean(raw_medians[index : index + 2])
-                median_time = mean(t["p50_microseconds"] for t in times)
-                row[f"{revision}_gap_vs_raw_us"] = round(median_time - raw_time, 4)
-                row[f"{revision}_ratio_to_raw"] = round(median_time / raw_time, 6)
+                    field = f"p{p}_microseconds"
+                    value = mean(t[field] for t in times)
+                    raw = mean(t[field] for t in raw_times[index : index + 2])
+                    row[f"{revision}_p{p}_us"] = round(value, 4)
+                    prefix = revision if p == 50 else f"{revision}_p95"
+                    row[f"{prefix}_gap_vs_raw_us"] = round(value - raw, 4)
+                    row[f"{prefix}_ratio_to_raw"] = round(value / raw, 6)
                 row[f"{revision}_peak_bytes"] = max(
                     s["peak_extra_bytes"] for s in samples
                 )
@@ -182,14 +180,23 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                     row[f"{revision}_nk_cpu_relative_l2"] = format(
                         max(entry["accuracy"]["relative_l2"] for entry in packed), ".9g"
                     )
-            row["speedup"] = (
-                "" if missing else round(row["before_p50_us"] / row["after_p50_us"], 6)
-            )
-            row["gap_reduction_us"] = (
-                ""
-                if missing
-                else round(row["before_gap_vs_raw_us"] - row["after_gap_vs_raw_us"], 4)
-            )
+            for quantile, prefix in (("p50", ""), ("p95", "p95_")):
+                gap = f"{prefix}gap_vs_raw_us"
+                row[f"{prefix}speedup"] = ""
+                row[f"{prefix}gap_reduction_us"] = ""
+                row[f"{quantile}_faster_both"] = ""
+                if missing:
+                    continue
+                row[f"{prefix}speedup"] = round(
+                    row[f"before_{quantile}_us"] / row[f"after_{quantile}_us"], 6
+                )
+                row[f"{prefix}gap_reduction_us"] = round(
+                    row[f"before_{gap}"] - row[f"after_{gap}"], 4
+                )
+                row[f"{quantile}_faster_both"] = all(
+                    row[f"after_{quantile}_{i}_us"] < row[f"before_{quantile}_{i}_us"]
+                    for i in (1, 2)
+                )
             for metric in ("relative_l2", "max_absolute_error"):
                 value = ""
                 if name in BACKENDS[2:] and not missing:
