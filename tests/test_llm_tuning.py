@@ -76,6 +76,10 @@ def test_packed_inference(operations, dtype, width):
         (64, 96, 64),
         (256, 512, 512),
         (384, 128, 1024),
+        (384, 384, 1024),
+        (384, 512, 1024),
+        (129, 2051, 257),
+        (8, 4096, 512),
         (385, 256, 1024),
         (512, 2048, 1024),
         (385, 257, 1025),
@@ -134,6 +138,7 @@ def test_wide_rms(operations, dtype: torch.dtype, width: int) -> None:
         (torch.float32, (1, 1024, 2048)),
         (torch.float32, (17, 67, 67)),
         (torch.float32, (128, 256, 256)),
+        (torch.float32, (384, 1024, 1152)),
         (torch.float16, (385, 256, 1024)),
         (torch.bfloat16, (385, 256, 1024)),
     ],
@@ -212,3 +217,52 @@ def test_projection_reuse(operations, dtype: torch.dtype) -> None:
         assert result.dtype == dtype and result.is_contiguous()
         error = (result.cpu().double() - expected).norm() / expected.norm()
         assert error < max(torch.finfo(dtype).eps, 2e-5)
+
+
+@pytest.mark.parametrize("backend", ["tilelang", "ascendc"])
+@pytest.mark.parametrize("depth", [127, 128, 129, 513, 2048])
+def test_fp32_panel_coordinates(backend: str, depth: int) -> None:
+    """Select rows of an offset weight matrix, including both sides of a panel."""
+    if backend == "tilelang" and find_spec("tilelang") is None:
+        pytest.skip("requires TileLang-Ascend")
+    if backend == "ascendc" and not shutil.which("bisheng"):
+        pytest.skip("requires CANN compiler")
+    gemm = (tilelang if backend == "tilelang" else ascendc)(torch.float32)["gemm"]
+    columns = 192
+    selected = [0, 7, 8, 15, 16, 63, 64, depth - 2, depth - 1]
+    states = torch.zeros(len(selected), depth * 2)
+    states[range(len(selected)), [2 * index for index in selected]] = 1
+    weight = torch.arange(depth * columns + 1, dtype=torch.float32)
+    matrix = weight[1:].view(depth, columns)
+    with torch.no_grad(), torch.npu.stream(torch.npu.Stream()):
+        left = states.to("npu")[:, ::2]
+        right = weight.to("npu")[1:].view(depth, columns)
+        packed = right.mT.contiguous().mT
+        for offset in (0.0, 0.5):
+            right.add_(offset)
+            packed.add_(offset)
+            expected = matrix[selected] + offset
+            outputs = gemm(left, right), gemm(left, packed)
+            torch.npu.synchronize()
+            for result in outputs:
+                assert result.dtype == torch.float32 and result.is_contiguous()
+                assert torch.equal(result.cpu(), expected)
+
+
+def test_cached_triton_launch_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hook installed after compilation still observes the next launch."""
+    compiler = pytest.importorskip("triton.compiler")
+    gemm = triton(torch.float32)["gemm"][1]
+    left = torch.eye(16, dtype=torch.float32)
+    right = torch.arange(16 * 32, dtype=torch.float32).reshape(16, 32)
+    launches = []
+    with torch.no_grad(), torch.npu.stream(torch.npu.Stream()):
+        inputs = left.to("npu"), right.to("npu")
+        results = [gemm(*inputs), gemm(*inputs)]
+        with monkeypatch.context() as patch:
+            patch.setattr(compiler.CompiledKernel, "launch_enter_hook", launches.append)
+            results.append(gemm(*inputs))
+        results.append(gemm(*inputs))
+    torch.npu.synchronize()
+    assert len(launches) == 1
+    assert all(torch.equal(result.cpu(), right) for result in results)
