@@ -1,5 +1,7 @@
 # 阶段 3 · Triton-Ascend 三方对比
 
+本文记录该阶段的实现和数据。GEMM、RMSNorm 和 SwiGLU 的后续改动见[推理优化和同机复测](llm_tuning.md)。
+
 [算子清单](llm_operator_inventory.md) 中，阶段 3 以 [torch-npu 接口和场景](torch_npu.md) 为三方对比范围。实测 72 个单卡场景和 4 个双卡场景，覆盖阶段 2 的 29 个接口族。合并两种形状和支持的 dtype 后有 397 组用例，双卡逐 Rank 记录，共 413 条结果。逐行核对阶段 2 的算子、方向、输入形状、原生接口、dtype、形状档和 Rank，无遗漏或重复。三条路径均在本轮重测。
 
 [注册表](../../validation/triton_ascend.py) 按场景名给出调用路径。同一数学运算可对应多个原生入口，例如 `gqa`、`prompt`、`inference` 共用因果 FlashAttention，`permute_tokens` 和 `moe_permute` 共用重排。场景数包含这些别名。[阶段 1](raw_torch_extended.md) 的 218 个单卡和 18 个分布式 raw 场景中，未进入阶段 2 配对的原语、模拟格式等沿用各自的参考和独立测试。不能由本表推断清单里的 61 项融合都已实现为单个内核。

@@ -1,5 +1,7 @@
 # 阶段 4 · TileLang-Ascend 四方对比
 
+本文记录该阶段的实现和数据。GEMM、RMSNorm 和 SwiGLU 的后续改动见[推理优化和同机复测](llm_tuning.md)。
+
 [算子清单](llm_operator_inventory.md) 中，本阶段覆盖[阶段 2](torch_npu.md) 和[阶段 3](triton_ascend.md) 可共同测量的 76 个场景。四条路径在同一轮运行中使用相同的输入。72 个单卡场景产生 381 条记录，4 个双卡场景产生 16 组用例、32 条分 Rank 记录。合计 397 组用例、413 条结果。按算子、方向、形状档、输入形状、dtype、原生接口、单卡或双卡、进程数和 Rank 与阶段 3 逐项核对，无缺失或重复。
 
 [注册表](../../validation/tilelang_ascend.py) 给出全部场景的实现。例如 `gqa`、`prompt` 和 `inference` 共享注意力，`cache_write` 和 `mla_cache` 共享散写。本次实测捕获 14 个不同的 TileLang 内核名。场景数包括别名和组合执行。清单中没有四方配对的 raw 原语、模拟格式、独立 Split-KV 合并、Ring Attention、MegaMoE 和策略损失等仍见[阶段 1B](raw_torch_extended.md)。当前设备缺少原生 Sinkhorn 内核。61 项融合目标中还有多项仅有数学参考或组合实现。

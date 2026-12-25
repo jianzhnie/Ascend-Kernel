@@ -1,5 +1,7 @@
 # 阶段 5 · Ascend C 五方对比
 
+本文记录该阶段的实现和数据。GEMM、RMSNorm 和 SwiGLU 的后续改动见[推理优化和同机复测](llm_tuning.md)。
+
 沿用[算子清单](llm_operator_inventory.md) 中[阶段 4](tilelang_ascend.md) 可四方配对的 76 个场景，新增手写 Ascend C，五条路径在本轮使用相同输入重新测量。72 个单卡场景产生 381 条记录，4 个双卡场景产生 16 组用例，逐 Rank 保存 32 条记录。合计 397 组用例及 413 条实测结果。按算子、方向、形状档、输入形状、dtype、原生接口、单卡或双卡、进程数和 Rank 逐项对照阶段 4，完全一致。
 
 场景包含别名和组合路径。手写代码有 Cube 和向量两个设备入口，调用记录区分 14 种计算或搬运操作。每个场景都捕获了实际 Ascend C 调用。部分步骤仍由 PyTorch 或 HCCL 完成，61 项融合目标中仍有只具备数学参考或组合实现的条目。其他未配对原语、模拟格式、Ring Attention、独立 Split-KV 合并及策略损失等见[阶段 1B](raw_torch_extended.md)。本设备缺少原生 Sinkhorn 内核，未列入五方对比。

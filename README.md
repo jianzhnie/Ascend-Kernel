@@ -136,6 +136,10 @@ export CC="$PWD/scripts/triton_cxx20_compiler.sh" TRITON_CACHE_DIR="$PWD/.triton
 OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu --ascendc --operator gemm --dtype bfloat16
 ```
 
+### GEMM、RMSNorm 和 SwiGLU 推理优化
+
+[第一轮瓶颈分析、分阶段计划和复现步骤](docs/developer_reference/llm_tuning.md) 基于阶段 5 的五方结果。同机复测覆盖标准、边界、大尺寸输入和 FP16、BF16、FP32，保留新旧版本各两轮 P50、P95 汇总、峰值内存与数值误差。
+
 ## Ascend 910C 训练推理统一接口
 
 `ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
