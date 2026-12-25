@@ -1,5 +1,7 @@
 # 第五轮 GEMM 优化
 
+后续的[第六轮实验](llm_tuning_round6.md)继续复测 TileLang BF16 small 和 Triton FP32 decode，补充主机提交和跨进程波动分析。
+
 基线为[第四轮](llm_tuning_round4.md)的 `7d609df989670a75798f0f37fa01e53e8599f695`。本轮重测同机同输入的五个后端。主实验与反序复测各有 240 项，包含每轮分位数、分块、显存和误差。
 
 同进程五方交替复测中，Triton FP32 decode 的 P50、FP16 long_k 的 P95 和 TileLang FP32 long_k 的 P50 均在 8 对测量中下降。三种实现的 144 项平均 P50 与 raw 的差距从 21.26 降至 18.87 微秒，仍全部慢于 raw。主要收益来自非对齐长 K。小矩阵改善有限，Triton FP32 decode 在独立进程反序复测中仍有回退。
