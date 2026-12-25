@@ -451,7 +451,7 @@ if triton is not None:
 
 @lru_cache(maxsize=256)
 def projection_tiles(
-    rows: int, columns: int, depth: int
+    rows: int, columns: int, depth: int, dtype: torch.dtype
 ) -> tuple[tuple[int, int, int], tuple[int, ...]]:
     """Balance narrow decode projections against the number of independent tiles."""
     side = 64 if rows * columns <= 512 * 512 else 128
@@ -459,7 +459,18 @@ def projection_tiles(
     if rows <= 16 and columns < 1024:
         side = 32
     block_columns = triton.next_power_of_2(max(16, min(side, columns)))
-    step = 128 if rows <= 16 and depth % 128 == 0 else 64
+    step = 64
+    if depth % 128 == 0:
+        if rows <= 16 or (side == 128 and depth >= 1024):
+            step = 128
+        if (
+            rows <= 16
+            and columns <= 512
+            and depth >= 4096
+            and depth % 256 == 0
+            and dtype != torch.float32
+        ):
+            step = 256
     block_depth = triton.next_power_of_2(max(16, min(step, depth)))
     tiles = triton.cdiv(rows, block_rows) * triton.cdiv(columns, block_columns)
     constants = (
@@ -489,7 +500,7 @@ def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     rows, depth = left.shape
     columns = right.size(1)
     output = left.new_empty((rows, columns))
-    grid, constants = projection_tiles(rows, columns, depth)
+    grid, constants = projection_tiles(rows, columns, depth, left.dtype)
     launch(gemm_kernel, grid, (left, right, output), constants)
     return output
 
