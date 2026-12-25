@@ -1,8 +1,8 @@
 # Ascend Kernel development guidelines
 
-Read [.agent/skills/code-review/coding-style.md](.agent/skills/code-review/coding-style.md) before changing code. The repository develops Triton, TileLang, and CATLASS kernels for Ascend NPUs; correctness and reproducible performance measurements take priority over abstraction.
+Read [.agents/skills/code-review/coding-style.md](.agents/skills/code-review/coding-style.md) before changing code. The repository develops Triton, TileLang, and CATLASS kernels for Ascend NPUs; correctness and reproducible performance measurements take priority over abstraction.
 
-For kernel optimization design, performance analysis, or rewrite review, see [AI Infra optimization](.agent/skills/ai-infra-optimization/SKILL.md) for algebraic checks, Ascend scheduling tradeoffs, and measurement examples.
+For kernel optimization design, performance analysis, or rewrite review, see [AI Infra optimization](.agents/skills/ai-infra-optimization/SKILL.md) for algebraic checks, Ascend scheduling tradeoffs, and measurement examples.
 
 For every kernel change:
 
@@ -22,7 +22,7 @@ pytest
 pre-commit run --all-files
 ```
 
-Do not claim NPU validation when no Ascend device or backend is available. Report exactly which checks ran and which were unavailable. See [the contribution guide](docs/developer_reference/contribution_guide.md) for the development workflow.
+Do not claim NPU validation when no Ascend device or backend is available. Report exactly which checks ran and which were unavailable. See [the contribution guide](docs/contributing.md) for the development workflow.
 
 ## 超节点管理
 

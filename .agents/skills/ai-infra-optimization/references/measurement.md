@@ -16,21 +16,21 @@
 
 在同一流上预热一次并同步，重置峰值显存统计，再连续调用 1、8、32 次，分别测丢弃结果和保留全部结果。结束后统一同步，减去测试前已分配的显存。保留结果时应计入全部存活输出。若丢弃结果仍随提交次数近似线性增长，检查任务闭包、缓存和临时工作区是否延长了张量生命周期。区分分配器实际分配和预留的显存，并注明基准是否把预热纳入峰值。
 
-同一流内复用需要分配器保证顺序。跨流消费时需满足流间依赖和存储生命周期，不能为了减小峰值让任务访问失效地址。对照[提交顺序和显存测试](../../../../tests/test_llm_tuning.py)，既测写入与消费顺序，也检查多个存活输出没有共享地址。
+同一流内复用需要分配器保证顺序。跨流消费时需满足流间依赖和存储生命周期，不能为了减小峰值让任务访问失效地址。对照[提交顺序和显存测试](../../../../tests/benchmarks/test_llm_tuning.py)，既测写入与消费顺序，也检查多个存活输出没有共享地址。
 
 ## 如何判断回退
 
 - 同机同一镜像下，保持输入签名、步幅、线程数、CPU 亲和性、预热和计时参数一致。先用[五方入口](../../../../benchmarks/llm_tuning.py)在独立进程按旧新新旧、再按新旧旧新运行。记录每轮分位数、峰值显存、实际内核与 CPU 参考误差。
 - 若两个顺序方向不同，查看同轮 raw 和 torch-npu 是否共同漂移。用[同进程交替实验](../../../../benchmarks/gemm_interleaved.py)在共享输入上轮换先后手，观察新旧版本配对差。不同进程可暴露初始化和调度差异，同进程可减少环境差异，也可能共享缓存。一个结论不能覆盖另一个。
 - 配对差取新版减旧版，负值为改善。差距取同一版本候选减 raw，差距缩小量取旧差距减新差距。分开报告 P50、P95，列出样本数和变慢项。用各进程 P50 的极差或中位绝对偏差描述跨进程波动，不把一轮内部 P95 当成进程间方差。重复次数少时保留原始值，不宣称统计显著。
-- [第五轮数据](../../../../docs/developer_reference/llm_tuning_round5.md)中 TileLang BF16 small 两版 P50 中位数相差约 3.44 微秒，但 8 个逐对差值的中位数约为 +0.28 微秒，且 8 对均变慢。两者分别描述整体分布和配对变化。Triton FP32 decode 的跨进程反序回退与同进程加速也应同时保留。
+- [第五轮数据](../../../../docs/tuning/results.md#第五轮)中 TileLang BF16 small 两版 P50 中位数相差约 3.44 微秒，但 8 个逐对差值的中位数约为 +0.28 微秒，且 8 对均变慢。两者分别描述整体分布和配对变化。Triton FP32 decode 的跨进程反序回退与同进程加速也应同时保留。
 
 ## 离线复核
 
-在仓库根目录运行，仅需 Python 标准库。将 `out` 设为[复现实验](../../../../docs/developer_reference/llm_tuning_round5.md#复现)生成的本地目录。使用同一次实验的两份[配对报告](../../../../benchmarks/tuning_report.py)和一份 GEMM 交替报告。省略筛选项会列出全部形状和后端。
+在仓库根目录运行，仅需 Python 标准库。将 `out` 设为[复现实验](../../../../docs/tuning/reproduce.md)生成的本地目录。使用同一次实验的两份[配对报告](../../../../benchmarks/tuning_report.py)和一份 GEMM 交替报告。省略筛选项会列出全部形状和后端。
 
 ```bash
-python3 .agent/skills/ai-infra-optimization/scripts/compare_runs.py \
+python3 .agents/skills/ai-infra-optimization/scripts/compare_runs.py \
     "$out/results.csv" "$out/reverse.csv" "$out/interleaved.csv" \
     --profile decode --dtype float32 --backend triton
 ```

@@ -355,7 +355,7 @@ silently substitute a CPU implementation when an NPU backend is unavailable.
 ## TOOLING
 
 - This repository already configures linting, formatting, and other checks in
-  [.pre-commit-config.yaml](/.pre-commit-config.yaml). Run
+  [.pre-commit-config.yaml](../../../.pre-commit-config.yaml). Run
   `pre-commit run --all-files` before completing a change, together with the
   relevant `ruff` and `pytest` checks.
 - Run NPU correctness tests and benchmarks on the target device when available.
