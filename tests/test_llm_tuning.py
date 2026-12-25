@@ -283,9 +283,11 @@ def test_cached_triton_launch_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
-@pytest.mark.parametrize("depth", [255, 256, 257, 383, 384, 385, 513])
+@pytest.mark.parametrize(
+    "depth", [255, 256, 257, 383, 384, 385, 513, 1023, 1025, 1153, 1279, 1281, 2051]
+)
 def test_gemm_last_panel(operations, dtype: torch.dtype, depth: int) -> None:
-    """Only the last element contributes after two or three full panels."""
+    """Only the final reduction element contributes, including on partial panels."""
     left = torch.zeros(17, depth, dtype=dtype)
     right = torch.ones(depth, 67, dtype=dtype)
     left[:, -1] = torch.arange(1, 18, dtype=dtype)
@@ -407,3 +409,35 @@ def test_gemm_host_dispatch(backend, entry, dtype, shape):
             torch.npu.synchronize()
             peak = torch.npu.max_memory_allocated() - base
             assert peak <= 2 * (product.nbytes + 512)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_gemm_revisit_shape(operations, dtype):
+    """Revisit cached dimensions after changing K, dtype, storage offset and stream."""
+    op = operations["gemm"]
+    alternate = torch.float32 if dtype != torch.float32 else torch.bfloat16
+    products = []
+    with torch.no_grad():
+        for depth, kind in [
+            (1025, dtype),
+            (1027, dtype),
+            (1025, alternate),
+            (1025, dtype),
+        ]:
+            with torch.npu.stream(torch.npu.Stream()):
+                left = torch.zeros(9, depth, dtype=kind)
+                right = torch.ones(depth, 65, dtype=kind)
+                left[1:, -1] = torch.arange(1, 9, dtype=kind)
+                right[-1] = torch.arange(65, dtype=kind) % 5 - 2
+                if len(products) == 3:
+                    right.neg_()
+                expected = left[1:].double() @ right.double()
+                storage = torch.zeros(8 * depth + 16, dtype=kind, device="npu")
+                states = storage[16:].view(8, depth)
+                states.copy_(left[1:])
+                result = op(states, right.to("npu"))
+                products.append((result, expected, kind))
+    torch.npu.synchronize()
+    for result, expected, kind in products:
+        assert result.dtype == kind
+        assert torch.equal(result.cpu().double(), expected)
