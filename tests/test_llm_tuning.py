@@ -70,8 +70,14 @@ def test_packed_inference(operations, dtype, width):
         (1, 1, 1),
         (1, 1024, 2048),
         (8, 256, 512),
+        (1, 1025, 513),
+        (1, 1152, 2048),
+        (16, 1280, 2051),
+        (15, 255, 127),
         (16, 129, 65),
         (17, 67, 67),
+        (32, 256, 256),
+        (33, 129, 65),
         (33, 32, 128),
         (64, 96, 64),
         (256, 512, 512),
@@ -79,6 +85,10 @@ def test_packed_inference(operations, dtype, width):
         (384, 384, 1024),
         (384, 512, 1024),
         (129, 2051, 257),
+        (128, 2047, 256),
+        (128, 2048, 256),
+        (384, 4096, 1024),
+        (384, 2051, 1024),
         (8, 4096, 512),
         (385, 256, 1024),
         (512, 2048, 1024),
@@ -139,6 +149,8 @@ def test_wide_rms(operations, dtype: torch.dtype, width: int) -> None:
         (torch.float32, (17, 67, 67)),
         (torch.float32, (128, 256, 256)),
         (torch.float32, (384, 1024, 1152)),
+        (torch.float32, (129, 2051, 257)),
+        (torch.float32, (384, 2051, 1024)),
         (torch.float16, (385, 256, 1024)),
         (torch.bfloat16, (385, 256, 1024)),
     ],
@@ -266,3 +278,23 @@ def test_cached_triton_launch_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
     torch.npu.synchronize()
     assert len(launches) == 1
     assert all(torch.equal(result.cpu(), right) for result in results)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("depth", [255, 256, 257, 383, 384, 385, 513])
+def test_gemm_last_panel(operations, dtype: torch.dtype, depth: int) -> None:
+    """Only the last element contributes after two or three full panels."""
+    left = torch.zeros(17, depth, dtype=dtype)
+    right = torch.ones(depth, 67, dtype=dtype)
+    left[:, -1] = torch.arange(1, 18, dtype=dtype)
+    right[-1] = torch.arange(67, dtype=dtype) % 7 - 3
+    expected = left.double() @ right.double()
+    with torch.npu.stream(torch.npu.Stream()), torch.no_grad():
+        inputs, weights = left.to("npu"), right.to("npu")
+        product = operations["gemm"](inputs, weights)
+        inputs[:, -1].zero_()
+        cleared = operations["gemm"](inputs, weights)
+    torch.npu.synchronize()
+    assert product.dtype == dtype and product.is_contiguous()
+    assert torch.equal(product.cpu().double(), expected)
+    assert torch.count_nonzero(cleared.cpu()) == 0
