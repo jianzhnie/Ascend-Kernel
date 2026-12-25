@@ -2,6 +2,8 @@
 
 本轮以[第三轮](llm_tuning_round3.md)的 `5cf1e2cf9c492e8f44f388a49934ea8ffbbf6ebc` 为基线。比较 raw PyTorch、torch-npu、Triton-Ascend、TileLang-Ascend 和 Ascend C 在同一台 Ascend910_9392 上的单卡 eager 前向延迟和误差。主实验共有 165 条配对记录。
 
+[第五轮](llm_tuning_round5.md)进一步检查反序复测中的 Triton FP32 decode 和 FP16 long_k，补充小矩阵与非对齐末块，并对比 TileLang FP32 的两级流水选择。
+
 ## 目标与约束
 
 [第三轮报告](llm_tuning_round3.md)显示 FP32 的 512×2048 乘 2048×1024 在 TileLang 上耗时 192.31 微秒，其中预排布后仍需 144.47 微秒。raw 为 64.65 微秒。此次分别检查权重布局、K 循环和启动路径。跨轮主机条件可能不同，所有加速比都按本次重新测量的旧版计算。

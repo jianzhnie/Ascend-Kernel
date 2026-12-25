@@ -146,6 +146,8 @@ OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu 
 
 [第四轮 GEMM 优化](docs/developer_reference/llm_tuning_round4.md) 对照 FP32 权重直读、长 K 分块及启动成本。11 个形状、3 种类型、5 个后端的主实验和反序复测分别给出 165 条新旧配对记录。
 
+[第五轮 GEMM 优化](docs/developer_reference/llm_tuning_round5.md) 对照小矩阵、非对齐末块、TileLang FP32 流水和 Triton decode 与 long_k 的延迟。16 个形状、3 种类型、5 个后端的主实验和反序复测各有 240 条记录，另做同进程五方交替测量。
+
 ## Ascend 910C 训练推理统一接口
 
 `ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
