@@ -92,6 +92,9 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
             comparison_row(record, allow_missing_triton="triton_unavailable" in record)
             for record in records
         ]
+        raw_medians = [
+            record["raw"]["latency"]["p50_microseconds"] for record in records
+        ]
         for name in BACKENDS:
             row = {
                 "operator": key[0],
@@ -109,10 +112,15 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                 times = [sample["latency"] for sample in samples]
                 for i, timing in enumerate(times, 1):
                     row[f"{revision}_p50_{i}_us"] = round(timing["p50_microseconds"], 4)
+                    row[f"{revision}_p95_{i}_us"] = round(timing["p95_microseconds"], 4)
                 for p in (50, 95):
                     row[f"{revision}_p{p}_us"] = round(
                         mean(t[f"p{p}_microseconds"] for t in times), 4
                     )
+                raw_time = mean(raw_medians[index : index + 2])
+                median_time = mean(t["p50_microseconds"] for t in times)
+                row[f"{revision}_gap_vs_raw_us"] = round(median_time - raw_time, 4)
+                row[f"{revision}_ratio_to_raw"] = round(median_time / raw_time, 6)
                 row[f"{revision}_peak_bytes"] = max(
                     s["peak_extra_bytes"] for s in samples
                 )
@@ -156,6 +164,11 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                     )
             row["speedup"] = (
                 "" if missing else round(row["before_p50_us"] / row["after_p50_us"], 6)
+            )
+            row["gap_reduction_us"] = (
+                ""
+                if missing
+                else round(row["before_gap_vs_raw_us"] - row["after_gap_vs_raw_us"], 4)
             )
             for metric in ("relative_l2", "max_absolute_error"):
                 value = ""

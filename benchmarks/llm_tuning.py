@@ -48,6 +48,14 @@ REDUCTIONS = {
     "rms_wide": (512, 8192),
     "rms_long": (256, 12288),
 }
+ROUND_TWO = (*PROJECTIONS, *REDUCTIONS)
+REDUCTIONS.update(
+    {
+        "rms_decode": (1, 4096),
+        "rms_odd": (257, 4096),
+        "rms_left": (256, 4095),
+    }
+)
 
 
 def workloads(examples: Examples, profile: str) -> Iterator[Pair]:
@@ -126,13 +134,21 @@ def main() -> None:
         nargs="+",
         default=["standard", "boundary", "large"],
     )
-    parser.add_argument(
+    suites = parser.add_mutually_exclusive_group()
+    suites.add_argument(
         "--round-two",
         action="store_true",
         help="Measure small projections, long reductions and FP32 weight packing",
     )
+    suites.add_argument(
+        "--round-three",
+        action="store_true",
+        help="Include single and odd row counts at 4096 and the 4095 boundary",
+    )
     options = parser.parse_args()
     if options.round_two:
+        options.profile = ROUND_TWO
+    elif options.round_three:
         options.profile = (*PROJECTIONS, *REDUCTIONS)
     if options.warmup < 1 or options.iterations < 3:
         parser.error("require warmup and at least three measurements")
@@ -185,6 +201,7 @@ def main() -> None:
                     except MLIRCompilationError as error:
                         if (
                             options.reference
+                            or options.round_three
                             or profile != "rms_long"
                             or "ub overflow" not in str(error)
                         ):
@@ -211,7 +228,11 @@ def main() -> None:
                         current = operation(*tensors)
                         torch.npu.synchronize(device)
                         outputs[label] = current.cpu()
-                    if options.round_two and name == "gemm" and dtype == "float32":
+                    if (
+                        (options.round_two or options.round_three)
+                        and name == "gemm"
+                        and dtype == "float32"
+                    ):
                         left, weight = tensors
                         pack = partial(torch.Tensor.contiguous, weight.mT)
                         result["pack_nk"] = asdict(
@@ -248,7 +269,8 @@ def main() -> None:
                         )
                         for label, value in outputs.items():
                             if (
-                                label == "triton"
+                                not options.round_three
+                                and label == "triton"
                                 and label not in old
                                 and profile == "rms_long"
                             ):
