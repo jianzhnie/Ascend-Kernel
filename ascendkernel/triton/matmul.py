@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from ascendkernel.triton.static_launch import launch
 
 try:
@@ -449,6 +451,37 @@ if triton is not None:
             return grad_left, grad_weight, None
 
 
+@lru_cache(maxsize=256)
+def projection_tiles(
+    rows: int, columns: int, depth: int
+) -> tuple[tuple[int, int, int], tuple[int, ...]]:
+    """Balance narrow decode projections against the number of independent tiles."""
+    side = 64 if rows * columns <= 512 * 512 else 128
+    block_rows = triton.next_power_of_2(max(16, min(side, rows)))
+    if rows <= 16 and columns < 1024:
+        side = 32
+    block_columns = triton.next_power_of_2(max(16, min(side, columns)))
+    step = 128 if rows <= 16 and depth % 128 == 0 else 64
+    block_depth = triton.next_power_of_2(max(16, min(step, depth)))
+    tiles = triton.cdiv(rows, block_rows) * triton.cdiv(columns, block_columns)
+    constants = (
+        rows,
+        columns,
+        depth,
+        depth,
+        columns,
+        columns,
+        0,
+        0,
+        1,
+        1,
+        block_rows,
+        block_columns,
+        block_depth,
+    )
+    return (tiles, 1, 1), constants
+
+
 def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Return left @ right with FP32 accumulation and autograd support."""
     require_backend()
@@ -458,32 +491,8 @@ def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     rows, depth = left.shape
     columns = right.size(1)
     output = left.new_empty((rows, columns))
-    # Keep enough independent tiles for the 256 by 512 projection.
-    side = 64 if rows * columns <= 512 * 512 else 128
-    block_rows = triton.next_power_of_2(max(16, min(side, rows)))
-    block_columns = triton.next_power_of_2(max(16, min(side, columns)))
-    block_depth = triton.next_power_of_2(max(16, min(64, depth)))
-    tiles = triton.cdiv(rows, block_rows) * triton.cdiv(columns, block_columns)
-    launch(
-        gemm_kernel,
-        (tiles, 1, 1),
-        (left, right, output),
-        (
-            rows,
-            columns,
-            depth,
-            depth,
-            columns,
-            columns,
-            0,
-            0,
-            1,
-            1,
-            block_rows,
-            block_columns,
-            block_depth,
-        ),
-    )
+    grid, constants = projection_tiles(rows, columns, depth)
+    launch(gemm_kernel, grid, (left, right, output), constants)
     return output
 
 

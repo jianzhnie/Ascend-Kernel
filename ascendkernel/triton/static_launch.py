@@ -7,6 +7,11 @@ try:
 except ImportError:
     torch = None
 
+try:
+    from torch_npu._C import _npu_getCurrentRawStreamNoWait as current_stream
+except ImportError:
+    current_stream = None
+
 # Keep only executable launchers. Inputs, outputs and ACL streams belong to each call.
 runners = {}
 
@@ -31,5 +36,8 @@ def launch(kernel, grid: tuple[int, int, int], tensors: tuple, constants: tuple)
             if len(runners) >= 256:
                 runners.clear()
             runners[key] = compiled[grid]
+    elif current_stream is not None:
+        # Triton-Ascend enqueues the launch on the same task queue as torch-npu.
+        runner(*tensors, stream=current_stream(first.device.index))
     else:
         runner(*tensors)

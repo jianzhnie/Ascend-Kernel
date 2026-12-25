@@ -86,6 +86,33 @@ if triton is not None:
             tl.store(reciprocal_pointer + row_indices, reciprocal_rms, mask=row_mask)
 
     @triton.jit
+    def wide_rms_norm_kernel(
+        states,
+        weight,
+        output,
+        width: tl.constexpr,
+        epsilon: tl.constexpr,
+        BLOCK_SIZE: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        lanes = tl.arange(0, BLOCK_SIZE)
+        sums = tl.zeros((BLOCK_SIZE,), dtype=tl.float32)
+        for start in range(0, width, BLOCK_SIZE):
+            columns = start + lanes
+            values = tl.load(
+                states + row * width + columns, mask=columns < width, other=0.0
+            ).to(tl.float32)
+            sums += values * values
+        scale = tl.rsqrt(tl.sum(sums, axis=0) / width + epsilon)
+        for start in range(0, width, BLOCK_SIZE):
+            columns = start + lanes
+            offsets = row * width + columns
+            values = tl.load(states + offsets, mask=columns < width, other=0.0)
+            factors = tl.load(weight + columns, mask=columns < width, other=0.0)
+            normalized = values.to(tl.float32) * scale * factors.to(tl.float32)
+            tl.store(output + offsets, normalized, mask=columns < width)
+
+    @triton.jit
     def add_rms_norm_kernel(
         input_pointer,
         residual_pointer,
@@ -390,6 +417,14 @@ def rms_norm(
     block_width = triton.next_power_of_2(width)
     block_rows = max(1, min(8, 8192 // block_width))
     output = torch.empty_like(hidden_states)
+    if width > 4096:
+        launch(
+            wide_rms_norm_kernel,
+            (rows, 1, 1),
+            (hidden_states, weight, output),
+            (width, epsilon, 4096),
+        )
+        return output
     launch(
         rms_norm_kernel,
         (triton.cdiv(rows, block_rows), 1, 1),
