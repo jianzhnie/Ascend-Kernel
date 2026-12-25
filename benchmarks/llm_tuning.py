@@ -5,12 +5,15 @@ import hashlib
 import json
 import os
 import platform
-from dataclasses import asdict
+from collections.abc import Iterator
+from dataclasses import asdict, replace
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
 import torch
 import torch.nn.functional as functional
+from triton.compiler.errors import MLIRCompilationError
 
 from ascendkernel import raw_torch
 from ascendkernel import torch_npu as native
@@ -20,8 +23,10 @@ from ascendkernel.triton.launch_metadata import triton_version
 from benchmarks.raw_torch import DTYPES
 from benchmarks.torch_npu import measure_pair
 from validation.ascendc import candidates as ascendc_candidates
+from validation.benchmark import measure_latency
 from validation.comparator import compare_tensors
 from validation.raw_examples import Examples
+from validation.raw_torch import check_outputs
 from validation.tilelang_ascend import candidates as tilelang_candidates
 from validation.torch_npu import Pair, local_pairs
 from validation.triton_ascend import candidates as triton_candidates
@@ -29,8 +34,50 @@ from validation.triton_ascend import candidates as triton_candidates
 OPERATORS = ("gemm", "rms_norm", "swiglu")
 
 
-def workloads(examples, profile):
-    """Preserve the stage-five samples and add longer rows and a larger projection."""
+PROJECTIONS = {
+    "decode": (1, 1024, 2048),
+    "small": (8, 256, 512),
+    "tail": (17, 67, 67),
+    "prefill": (256, 512, 512),
+    "projection": (512, 1024, 2048),
+    "long_k": (512, 2048, 1024),
+}
+REDUCTIONS = {
+    "rms_control": (256, 4096),
+    "rms_tail": (129, 4097),
+    "rms_wide": (512, 8192),
+    "rms_long": (256, 12288),
+}
+
+
+def workloads(examples: Examples, profile: str) -> Iterator[Pair]:
+    """Use the same rounded CPU samples for all five implementations."""
+    if profile in PROJECTIONS:
+        rows, depth, columns = PROJECTIONS[profile]
+        states, weight = examples.sample(rows, depth), examples.sample(depth, columns)
+        yield Pair(
+            examples.case(
+                "gemm",
+                raw_torch.gemm,
+                (states, weight),
+                states.double() @ weight.double(),
+            ),
+            "npu_linear",
+            native.gemm,
+        )
+        return
+    if profile in REDUCTIONS:
+        rows, width = REDUCTIONS[profile]
+        states, weight = examples.sample(rows, width), examples.sample(width)
+        reference = functional.rms_norm(
+            states.double(), (width,), weight.double(), 1e-6
+        )
+        yield Pair(
+            examples.case("rms_norm", raw_torch.rms_norm, (states, weight), reference),
+            "npu_rms_norm",
+            native.rms_norm,
+        )
+        return
     if profile != "large":
         for pair in local_pairs(examples):
             if pair.raw.name in OPERATORS:
@@ -75,11 +122,18 @@ def main() -> None:
     parser.add_argument("--dtype", choices=DTYPES, nargs="+")
     parser.add_argument(
         "--profile",
-        choices=("boundary", "standard", "large"),
+        choices=("boundary", "standard", "large", *PROJECTIONS, *REDUCTIONS),
         nargs="+",
         default=["standard", "boundary", "large"],
     )
+    parser.add_argument(
+        "--round-two",
+        action="store_true",
+        help="Measure small projections, long reductions and FP32 weight packing",
+    )
     options = parser.parse_args()
+    if options.round_two:
+        options.profile = (*PROJECTIONS, *REDUCTIONS)
     if options.warmup < 1 or options.iterations < 3:
         parser.error("require warmup and at least three measurements")
     if options.reference and options.reference.resolve() == options.output.resolve():
@@ -118,14 +172,25 @@ def main() -> None:
                 ascendc = ascendc_candidates(examples.dtype)
                 for pair in workloads(examples, profile):
                     name = pair.raw.name
-                    result = measure_pair(
+                    measure = partial(
+                        measure_pair,
                         pair,
                         options.warmup,
                         options.iterations,
-                        triton_candidate=triton[name],
                         tilelang_candidate=tilelang[name],
                         ascendc_candidate=ascendc[name],
                     )
+                    try:
+                        result = measure(triton_candidate=triton[name])
+                    except MLIRCompilationError as error:
+                        if (
+                            options.reference
+                            or profile != "rms_long"
+                            or "ub overflow" not in str(error)
+                        ):
+                            raise
+                        result = measure(allow_missing_triton=True)
+                        result["triton_unavailable"] = "ub overflow"
                     tensors = pair.raw.inputs
                     torch.npu.synchronize(device)
                     signatures = [
@@ -141,9 +206,40 @@ def main() -> None:
                         ("tilelang", tilelang[name]),
                         ("ascendc", ascendc[name]),
                     ):
+                        if label not in result:
+                            continue
                         current = operation(*tensors)
                         torch.npu.synchronize(device)
                         outputs[label] = current.cpu()
+                    if options.round_two and name == "gemm" and dtype == "float32":
+                        left, weight = tensors
+                        pack = partial(torch.Tensor.contiguous, weight.mT)
+                        result["pack_nk"] = asdict(
+                            measure_latency(
+                                pack, device.type, options.warmup, options.iterations
+                            )
+                        )
+                        packed_weight = pack().mT
+                        for label, implementation in (
+                            ("tilelang", tilelang[name]),
+                            ("ascendc", ascendc[name]),
+                        ):
+                            projection = partial(implementation, left, packed_weight)
+                            metrics = check_outputs(
+                                replace(pair.raw, operation=projection)
+                            )
+                            result[label]["prepared_nk"] = {
+                                "latency": asdict(
+                                    measure_latency(
+                                        projection,
+                                        device.type,
+                                        options.warmup,
+                                        options.iterations,
+                                    )
+                                ),
+                                "stride": list(packed_weight.stride()),
+                                "accuracy": asdict(metrics[0]),
+                            }
                     if options.reference:
                         old = torch.load(
                             options.reference.with_suffix(prefix),
@@ -151,6 +247,12 @@ def main() -> None:
                             weights_only=True,
                         )
                         for label, value in outputs.items():
+                            if (
+                                label == "triton"
+                                and label not in old
+                                and profile == "rms_long"
+                            ):
+                                continue
                             result[label]["vs_before"] = asdict(
                                 compare_tensors(value, old[label])
                             )

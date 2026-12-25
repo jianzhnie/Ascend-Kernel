@@ -26,13 +26,18 @@ def measure_pair(
     triton_candidate: tuple[str, TensorOperation] | None = None,
     tilelang_candidate: TensorOperation | None = None,
     ascendc_candidate: TensorOperation | None = None,
+    allow_missing_triton: bool = False,
 ) -> dict:
     device = pair.raw.inputs[0].device
     if device.type != "npu":
         raise ValueError("paired measurements require NPU inputs")
     measurements = {}
     operations = {"raw": pair.raw.operation, "native": pair.run_native}
-    if tilelang_candidate is not None and triton_candidate is None:
+    if (
+        tilelang_candidate is not None
+        and triton_candidate is None
+        and not allow_missing_triton
+    ):
         raise ValueError("TileLang comparisons require a Triton baseline")
     if ascendc_candidate is not None and tilelang_candidate is None:
         raise ValueError("Ascend C comparisons require a TileLang baseline")

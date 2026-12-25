@@ -9,7 +9,7 @@ from pathlib import Path
 BACKENDS = ("raw", "native", "triton")
 
 
-def comparison_row(record: dict) -> dict:
+def comparison_row(record: dict, *, allow_missing_triton: bool = False) -> dict:
     """Reduce per-output metrics by worst error, keeping every rank separate."""
     row = {
         field: record[field]
@@ -27,25 +27,28 @@ def comparison_row(record: dict) -> dict:
         "x".join(map(str, tensor["shape"])) or "scalar" for tensor in record["inputs"]
     )
     row["native_api"] = record["native_api"]
-    candidate = record["triton"]
-    if not candidate["launches"]:
-        raise ValueError("missing Triton launch evidence")
-    row["triton_kernels"] = "+".join(
-        launch["kernel"] for launch in candidate["launches"]
-    )
-    row["triton_tiles"] = "+".join(
-        ",".join(
-            f"{name}={value}"
-            for name, value in launch["constants"].items()
-            if name.startswith("BLOCK")
-        )
-        or "-"
-        for launch in candidate["launches"]
-    )
-    row["triton_path"] = candidate["path"]
     backends = BACKENDS
+    if allow_missing_triton and "triton" not in record:
+        backends = ("raw", "native")
+    else:
+        candidate = record["triton"]
+        if not candidate["launches"]:
+            raise ValueError("missing Triton launch evidence")
+        row["triton_kernels"] = "+".join(
+            launch["kernel"] for launch in candidate["launches"]
+        )
+        row["triton_tiles"] = "+".join(
+            ",".join(
+                f"{name}={value}"
+                for name, value in launch["constants"].items()
+                if name.startswith("BLOCK")
+            )
+            or "-"
+            for launch in candidate["launches"]
+        )
+        row["triton_path"] = candidate["path"]
     if "tilelang" in record:
-        backends = (*BACKENDS, "tilelang")
+        backends = (*backends, "tilelang")
         launches = record["tilelang"]["launches"]
         if not launches:
             raise ValueError("missing TileLang launch evidence")

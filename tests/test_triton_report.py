@@ -255,3 +255,65 @@ def test_paired_tuning_summary(tmp_path):
     files[-1].write_text(json.dumps(record))
     with pytest.raises(ValueError, match="prior outputs"):
         compare()
+
+
+def test_tuning_report_marks_unavailable_baseline(tmp_path):
+    records = [five_way_records()[0] for _ in range(4)]
+    paths = [tmp_path / f"r{i}.jsonl" for i in range(4)]
+    for index, record in enumerate(records):
+        record.update(
+            host="test",
+            suite="local",
+            world_size=1,
+            operator="rms_norm",
+            profile="rms_long",
+            input_hashes=["a" * 64],
+        )
+        if index < 2:
+            record.pop("triton")
+            record["triton_unavailable"] = "ub overflow"
+        else:
+            for name in ("tilelang", "ascendc"):
+                record[name]["vs_before"] = record["vs_raw"][0]
+        paths[index].write_text(json.dumps(record))
+    rows = paired_rows(paths[:2], paths[2:])
+    assert rows[2]["baseline_status"] == "ub overflow"
+    assert rows[2]["speedup"] == rows[2]["vs_before_relative_l2"] == ""
+    assert rows[2]["after_p50_us"] == 10.0
+    assert rows[3]["speedup"] == 1.0
+    paths[-1].write_text(json.dumps(records[0]))
+    with pytest.raises(ValueError, match="unexpected missing"):
+        paired_rows(paths[:2], paths[2:])
+
+
+def test_tuning_report_separates_weight_preparation(tmp_path):
+    paths = [tmp_path / f"r{i}.jsonl" for i in range(4)]
+    record = five_way_records()[0]
+    record.update(
+        host="test",
+        suite="local",
+        world_size=1,
+        operator="gemm",
+        dtype="float32",
+        inputs=[{"shape": [1, 7]}, {"shape": [7, 8]}],
+        input_hashes=["a" * 64, "b" * 64],
+        pack_nk=record["raw"]["latency"],
+    )
+    for name in ("triton", "tilelang", "ascendc"):
+        record[name]["vs_before"] = record["vs_raw"][0]
+    for name in ("tilelang", "ascendc"):
+        record[name]["prepared_nk"] = {
+            "latency": record[name]["latency"],
+            "stride": [1, 7],
+            "accuracy": record["vs_raw"][0],
+        }
+    for path in paths:
+        path.write_text(json.dumps(record))
+    rows = paired_rows(paths[:2], paths[2:])
+    assert rows[2]["after_nk_pack_us"] == ""
+    assert rows[4]["after_nk_pack_us"] == 20
+    assert rows[4]["after_nk_p50_us"] == 10
+    record["tilelang"]["prepared_nk"]["stride"] = [8, 1]
+    paths[-1].write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="prepared weight layout"):
+        paired_rows(paths[:2], paths[2:])
