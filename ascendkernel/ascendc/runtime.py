@@ -122,20 +122,28 @@ def environment() -> dict:
     return library()[1].copy()
 
 
-def cube(lib, stream, tensors, dtype, large, wide):
+def cube(lib, stream, tensors, dtype, tile_rows, wide):
     a, b, result = tensors
-    batch, rows, depth = a.shape
+    rows, depth = a.shape[-2:]
     columns = result.size(-1)
-    if depth > 65535 or rows % 64 or columns % 64 or depth % 32:
+    batched = a.ndim == 3
+    batch = a.size(0) if batched else 1
+    if depth > 65535 or (batched and (rows % 64 or columns % 64 or depth % 32)):
         raise ValueError("Cube requires 64x64x32 padding and K stride at most 65535")
     code = ("float16", "bfloat16", "float32", "int8").index(dtype)
     if code < 2 and wide:
         code += 4
-    panel = (batch, columns, depth) if code >= 2 else (batch, depth, columns)
-    if b.shape != panel or result.shape != (batch, rows, columns):
+    elif code == 2 and not batched and not wide:
+        code = 6
+    prefix = (batch,) if batched else ()
+    panel = (columns, depth) if 2 <= code <= 5 else (depth, columns)
+    if b.shape != prefix + panel or result.shape != prefix + (rows, columns):
         raise ValueError("invalid Cube layout")
-    side, step = (128, 64) if large else (64, 32)
-    blocks = min(24, batch * (rows // side) * (columns // side))
+    tile_columns = max(64, tile_rows)
+    step = 32 if tile_rows == 64 else 64
+    row_tiles = (rows + tile_rows - 1) // tile_rows
+    column_tiles = (columns + tile_columns - 1) // tile_columns
+    blocks = min(24, batch * row_tiles * column_tiles)
     status = lib.launch_cube(
         stream,
         blocks,
@@ -147,9 +155,11 @@ def cube(lib, stream, tensors, dtype, large, wide):
         columns,
         depth,
         code,
-        large,
+        tile_rows,
     )
-    return status, Launch("cube_product", (side, side, step), dtype, blocks)
+    return status, Launch(
+        "cube_product", (tile_rows, tile_columns, step), dtype, blocks
+    )
 
 
 def vector(lib, stream, tensors, kind, parameters):
@@ -191,11 +201,15 @@ def vector(lib, stream, tensors, kind, parameters):
 def program(name: str, *parameters):
     """Select the device entry once per specialization, with no alternate backend."""
     lib, _ = library()
-    if name in ("point", "row", "cube"):
+    if name in ("point", "row", "cube", "projection"):
         kind = parameters[0]
+        if name == "cube":
+            parameters = (kind, 128 if parameters[1] else 64, parameters[2])
+        elif name == "projection":
+            parameters = parameters[:3]
     elif name == "packed":
         kind, dtype, width, epsilon = parameters
-        if not 0 < width <= 4096:
+        if not 0 < width <= (16384 if kind == "rms_norm" else 4096):
             raise ValueError("packed width exceeds local memory")
         code = ("float16", "bfloat16", "float32").index(dtype)
         gated = kind == "swiglu"
@@ -217,7 +231,7 @@ def program(name: str, *parameters):
             )
         with device_guard(device):
             stream = raw_stream(device.index)
-            if name == "cube":
+            if name in ("cube", "projection"):
                 status, launch = cube(lib, stream, tensors, *parameters)
             elif name == "packed":
                 x, weight, result = tensors
@@ -235,7 +249,8 @@ def program(name: str, *parameters):
                     gated,
                     epsilon,
                 )
-                launch = Launch("packed_" + kind, (1, width), dtype, blocks)
+                kernel = "wide_rms_norm" if width > 4096 else "packed_" + kind
+                launch = Launch(kernel, (1, min(width, 4096)), dtype, blocks)
             else:
                 status, launch = vector(lib, stream, tensors, kind, parameters)
         if status:
@@ -252,4 +267,6 @@ def program(name: str, *parameters):
     run.transpose_right = name == "cube" and (
         kind in ("float32", "int8") or parameters[2]
     )
+    if name == "projection":
+        run.transpose_right = parameters[2]
     return run

@@ -117,6 +117,7 @@ def compile_program(name: str, parameters: tuple[int | str | float, ...]) -> Art
 
     factories = {
         "cube": kernels.cube_program,
+        "projection": kernels.projection_program,
         "packed": kernels.packed_program,
         "point": kernels.point_program,
         "row": kernels.row_program,
@@ -151,6 +152,10 @@ class Launcher:
         if artifact.launch.kernel.startswith("packed_"):
             group, self.row_width = artifact.launch.tile
             self.row_group = group * 2
+        elif artifact.launch.kernel == "wide_rms_norm":
+            _, strip, chunks = artifact.launch.tile
+            self.row_width = strip * chunks
+            self.row_group = 2
         self.arity = artifact.arity
         self.dimensions = artifact.dimensions
         self.launch = artifact.launch
@@ -181,8 +186,10 @@ class Launcher:
 
 @cache
 def program(name: str, *parameters: int | str | float) -> Launcher:
+    if name == "projection" and parameters[0] == "float32":
+        parameters = (*parameters[:2], True, parameters[3])
     artifact = compiler().submit(compile_program, name, parameters).result()
     launcher = Launcher(artifact)
-    if name == "cube" and parameters[2]:
+    if name in ("cube", "projection") and parameters[2]:
         launcher.transpose_right = True
     return launcher

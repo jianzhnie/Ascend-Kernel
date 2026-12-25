@@ -76,7 +76,32 @@ def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Ten
     """Multiply [M,K] by [K,N] in FP32 on Cube, returning a fresh input-dtype tensor."""
     if left.ndim != 2 or right.ndim != 2:
         raise ValueError("expected two matrices")
-    return bmm(program, left.unsqueeze(0), right.unsqueeze(0))[0]
+    if torch.is_grad_enabled() and (left.requires_grad or right.requires_grad):
+        return bmm(program, left.unsqueeze(0), right.unsqueeze(0))[0]
+    validate(left, right)
+    rows, depth = left.shape
+    if depth != right.size(0):
+        raise ValueError("expected [M,K] and [K,N]")
+    if depth > 65535:
+        raise ValueError("Cube input stride exceeds 65535")
+    columns = right.size(1)
+    # Allow enough independent tiles to occupy 24 Cube cores.
+    if rows <= 16:
+        tile_rows = 16
+    elif rows * columns >= 24 * 128 * 128:
+        tile_rows = 128
+    else:
+        tile_rows = 64
+    transpose = columns > 65535 or (right.stride(0) == 1 and right.stride(1) == depth)
+    full_panels = depth % 128 == 0 and columns % max(64, tile_rows) == 0
+    launch = program(
+        "projection", str(left.dtype).split(".")[-1], tile_rows, transpose, full_panels
+    )
+    if launch.transpose_right:
+        right = right.mT
+    output = left.new_empty((rows, columns))
+    launch(left.contiguous(), right.contiguous(), output)
+    return output
 
 
 def grouped_gemm(

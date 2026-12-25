@@ -297,6 +297,8 @@ def adam_program(step: int, rate: float, decay: float) -> Program:
 @cache
 def packed_program(kind: str, dtype: str, valid: int, epsilon: float) -> Program:
     """Keep the packed gate and the RMS statistic on chip through final rounding."""
+    if kind == "rms_norm" and valid > 4096:
+        return wide_rms_program(dtype, valid, epsilon)
     _, T = backend()
     rows = T.symbolic("rows")
     width = (valid + 63) // 64 * 64
@@ -361,3 +363,109 @@ def packed_program(kind: str, dtype: str, valid: int, epsilon: float) -> Program
                 T.copy(values, result[start, 0])
 
     return Program(compute, "packed_" + kind, (group, width), dtype)
+
+
+@cache
+def projection_program(
+    dtype: str, tile_rows: int, transpose: bool, full_panels: bool
+) -> Program:
+    """Let the 2D copy lowering bound tail transfers in the original ND matrices."""
+    _, T = backend()
+    rows = T.symbolic("rows")
+    columns = T.symbolic("columns")
+    depth = T.symbolic("depth")
+    tile_columns = max(64, tile_rows)
+    step = 32 if tile_rows == 64 else 64
+    # A partial K panel must finish clearing L1 before the copy starts.
+    stages = 2 if full_panels else 0
+    column_tiles = T.ceildiv(columns, tile_columns)
+    right_shape = (columns, depth) if transpose else (depth, columns)
+    panel_shape = (tile_columns, step) if transpose else (step, tile_columns)
+
+    @T.prim_func
+    def projection(
+        left: T.Tensor((rows, depth), dtype),
+        right: T.Tensor(right_shape, dtype),
+        result: T.Tensor((rows, columns), dtype),
+    ):
+        with T.Kernel(T.ceildiv(rows, tile_rows) * column_tiles, is_npu=True) as (
+            block,
+            _,
+        ):
+            row = block // column_tiles * tile_rows
+            column = block % column_tiles * tile_columns
+            panel = T.alloc_L1((tile_rows, step), dtype)
+            weights = T.alloc_L1(panel_shape, dtype)
+            accumulator = T.alloc_L0C((tile_rows, tile_columns), "float32")
+            for i in T.Pipelined(T.ceildiv(depth, step), num_stages=stages):
+                T.copy(left[row, i * step], panel)
+                if transpose:
+                    T.copy(right[column, i * step], weights)
+                else:
+                    T.copy(right[i * step, column], weights)
+                T.gemm_v0(
+                    panel, weights, accumulator, transpose_B=transpose, init=(i == 0)
+                )
+            T.copy(accumulator, result[row, column])
+
+    return Program(projection, "cube_product", (tile_rows, tile_columns, step), dtype)
+
+
+@cache
+def wide_rms_program(dtype: str, valid: int, epsilon: float) -> Program:
+    """Accumulate aligned strips in UB, then rescale using the unpadded width."""
+    _, T = backend()
+    rows = T.symbolic("rows")
+    chunks = (valid + 4095) // 4096
+    strip = (valid + 64 * chunks - 1) // (64 * chunks) * 64
+    width = strip * chunks
+    convert = dtype != "float32"
+
+    @T.prim_func
+    def normalize(
+        states: T.Tensor((rows, width), dtype),
+        weight: T.Tensor((width,), dtype),
+        result: T.Tensor((rows, width), dtype),
+    ):
+        with T.Kernel(rows // 2, is_npu=True) as (core, vector):
+            row = 2 * core + vector
+            sums = T.alloc_ub((1, strip), "float32")
+            values = T.alloc_ub((1, strip), "float32")
+            factors = T.alloc_ub((1, strip), "float32")
+            root = T.alloc_ub((1, 1), "float32")
+            T.tile.fill(sums, 0.0)
+            for i in T.serial(chunks):
+                if convert:
+                    source = T.alloc_ub((1, strip), dtype)
+                    T.copy(states[row, i * strip], source)
+                    T.tile.cast(values, source, "CAST_NONE", strip)
+                else:
+                    T.copy(states[row, i * strip], values)
+                T.tile.mul(values, values, values)
+                T.tile.add(sums, sums, values)
+            T.reduce_sum(sums, root, dim=-1)
+            T.tile.mul(root, root, T.cast(1.0 / valid, "float32"))
+            T.tile.add(root, root, T.cast(epsilon, "float32"))
+            T.tile.sqrt(root, root)
+            T.tile.broadcast(sums, root)
+            for i in T.serial(chunks):
+                if convert:
+                    inputs = T.alloc_ub((1, strip), dtype)
+                    scales = T.alloc_ub((1, strip), dtype)
+                    T.copy(states[row, i * strip], inputs)
+                    T.copy(weight[i * strip], scales)
+                    T.tile.cast(values, inputs, "CAST_NONE", strip)
+                    T.tile.cast(factors, scales, "CAST_NONE", strip)
+                else:
+                    T.copy(states[row, i * strip], values)
+                    T.copy(weight[i * strip], factors)
+                T.tile.div(values, values, sums)
+                T.tile.mul(values, values, factors)
+                if convert:
+                    output = T.alloc_ub((1, strip), dtype)
+                    T.tile.cast(output, values, "CAST_RINT", strip)
+                    T.copy(output, result[row, i * strip])
+                else:
+                    T.copy(values, result[row, i * strip])
+
+    return Program(normalize, "wide_rms_norm", (1, strip, chunks), dtype)

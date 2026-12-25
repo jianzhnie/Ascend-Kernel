@@ -65,8 +65,8 @@ void llm_vector(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR d, GM_ADDR e,
 }
 
 extern "C" int launch_cube(void* stream, uint32_t grid, uint8_t* a, uint8_t* b, uint8_t* c,
-                           uint32_t batch, uint32_t m, uint32_t n, uint32_t k, uint32_t dtype, uint32_t large) {
-    llm_cube<<<grid, nullptr, stream>>>(a, b, c, batch, m, n, k, dtype, large);
+                           uint32_t batch, uint32_t m, uint32_t n, uint32_t k, uint32_t dtype, uint32_t tileRows) {
+    llm_cube<<<grid, nullptr, stream>>>(a, b, c, batch, m, n, k, dtype, tileRows);
     return aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL);
 }
 

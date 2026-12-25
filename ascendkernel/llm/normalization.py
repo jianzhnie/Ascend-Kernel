@@ -123,7 +123,7 @@ def rms_norm(
     if (
         hidden_states.is_contiguous()
         and weight.is_contiguous()
-        and hidden_states.size(-1) <= 4096
+        and hidden_states.size(-1) <= 16384
         and not (
             torch.is_grad_enabled()
             and (hidden_states.requires_grad or weight.requires_grad)
