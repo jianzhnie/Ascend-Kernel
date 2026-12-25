@@ -1,5 +1,7 @@
 # 第二轮推理优化
 
+后续的[第三轮对照](llm_tuning_round3.md)复测了 GEMM 与 raw PyTorch 的延迟差以及 4096 列 RMSNorm 的回退。
+
 本轮以[第一轮](llm_tuning.md)的 `6fe00c8b71196d0e7a34c6fea89781be5960ecc2` 为基线。比较同机单卡 eager 推理的完整公开接口。两个版本均重新测量 raw PyTorch、torch-npu、Triton-Ascend、TileLang-Ascend、Ascend C。本地导出的 CSV 保留重复测量、P95、分配器峰值增量、内核分块、FP64 参考误差与新旧输出差异。
 
 ## 选取形状
