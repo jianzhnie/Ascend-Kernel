@@ -1,4 +1,4 @@
-"""Device-independent validation of three- and four-backend reports."""
+"""Device-independent validation of multi-backend reports."""
 
 import csv
 import json
@@ -101,7 +101,7 @@ def test_report_rejects_inconsistent_records(tmp_path, error):
     assert not target.exists()
 
 
-def test_tilelang_report_checks_launch_and_build(tmp_path):
+def tilelang_records():
     records = [measurement(0), measurement(1)]
     for record in records:
         record.update(
@@ -122,6 +122,11 @@ def test_tilelang_report_checks_launch_and_build(tmp_path):
                 "speedup_vs_triton": 1.0,
             },
         )
+    return records
+
+
+def test_tilelang_report_checks_launch_and_build(tmp_path):
+    records = tilelang_records()
     source = tmp_path / "records.jsonl"
     target = tmp_path / "report.csv"
 
@@ -150,3 +155,54 @@ def test_tilelang_report_checks_launch_and_build(tmp_path):
     del records[1]["tilelang"]
     with pytest.raises(ValueError, match="incompatible benchmark"):
         convert()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "missing Ascend C",
+        "speedup",
+        "invalid Ascend C compile",
+        "incompatible benchmark",
+        "missing or invalid output metrics",
+        "missing TileLang baseline",
+    ],
+)
+def test_five_way_report_requires_complete_evidence(tmp_path, error):
+    records = tilelang_records()
+    for rank, record in enumerate(records):
+        measurement = record["tilelang"]
+        record.update(
+            ascendc_compiler="bisheng",
+            ascendc_arch="dav-2201",
+            ascendc_compile_ms=2500 + rank,
+            ascendc={
+                **measurement,
+                "launches": [{**measurement["launches"][0], "blocks": 4}],
+                "vs_tilelang": record["vs_raw"],
+                "speedup_vs_tilelang": 1.0,
+            },
+        )
+    source = tmp_path / "records.jsonl"
+    target = tmp_path / "report.csv"
+    source.write_text("\n".join(map(json.dumps, records)))
+    export([source], target)
+    with target.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [float(r["ascendc_compile_ms"]) for r in rows] == [2500, 2501]
+    broken = records[0]["ascendc"]
+    if error == "missing Ascend C":
+        broken["launches"] = []
+    elif error == "speedup":
+        broken["speedup_vs_tilelang"] = 1.25
+    elif error == "invalid Ascend C compile":
+        records[0]["ascendc_compile_ms"] = float("nan")
+    elif error == "incompatible benchmark":
+        records[1]["ascendc_compiler"] = "other"
+    elif error == "missing TileLang baseline":
+        del records[0]["tilelang"]
+    else:
+        broken["vs_tilelang"] = []
+    source.write_text("\n".join(map(json.dumps, records)))
+    with pytest.raises(ValueError, match=error):
+        export([source], target)

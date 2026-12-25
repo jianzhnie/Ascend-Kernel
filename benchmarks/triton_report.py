@@ -1,4 +1,4 @@
-"""Export complete three- or four-backend comparisons from benchmark JSONL files."""
+"""Export three-, four- or five-backend comparisons from benchmark JSONL files."""
 
 import argparse
 import csv
@@ -60,6 +60,29 @@ def comparison_row(record: dict) -> dict:
         row["tilelang_jit_ms"] = ",".join(f"{value:.4f}" for value in durations)
         for field in ("cann", "tilelang_version", "tilelang_target", "tilelang_build"):
             row[field] = record[field]
+    if "ascendc" in record:
+        if "tilelang" not in record:
+            raise ValueError("missing TileLang baseline")
+        backends = (*backends, "ascendc")
+        launches = record["ascendc"]["launches"]
+        if not launches or not all(
+            launch["blocks"] > 0
+            and launch["kernel"]
+            and launch["tile"]
+            and min(launch["tile"]) > 0
+            for launch in launches
+        ):
+            raise ValueError("missing Ascend C launch evidence")
+        if not 0 < record["ascendc_compile_ms"] < math.inf:
+            raise ValueError("invalid Ascend C compile time")
+        for field in ("ascendc_arch", "ascendc_compiler", "ascendc_compile_ms"):
+            row[field] = record[field]
+        for key in ("kernel", "dtype", "blocks"):
+            field = key + "s" if key != "blocks" else key
+            row["ascendc_" + field] = "+".join(str(entry[key]) for entry in launches)
+        row["ascendc_tiles"] = "+".join(
+            "x".join(map(str, launch["tile"])) for launch in launches
+        )
     for backend in backends:
         result = record[backend]
         latency = result["latency"]
@@ -139,6 +162,9 @@ def export(paths: list[Path], output: Path) -> None:
                         )
                     )
                     backends = (*BACKENDS, "tilelang")
+                if "ascendc" in record:
+                    settings += (record["ascendc_compiler"], record["ascendc_arch"])
+                    backends = (*backends, "ascendc")
                 for backend in backends:
                     latency = record[backend]["latency"]
                     current = (

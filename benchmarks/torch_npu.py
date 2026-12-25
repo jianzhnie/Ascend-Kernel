@@ -1,4 +1,4 @@
-"""Compare PyTorch, torch-npu, Triton and TileLang on identical NPU inputs."""
+"""Compare PyTorch, torch-npu, Triton, TileLang and Ascend C on identical NPU inputs."""
 
 import argparse
 import json
@@ -25,6 +25,7 @@ def measure_pair(
     *,
     triton_candidate: tuple[str, TensorOperation] | None = None,
     tilelang_candidate: TensorOperation | None = None,
+    ascendc_candidate: TensorOperation | None = None,
 ) -> dict:
     device = pair.raw.inputs[0].device
     if device.type != "npu":
@@ -33,6 +34,8 @@ def measure_pair(
     operations = {"raw": pair.raw.operation, "native": pair.run_native}
     if tilelang_candidate is not None and triton_candidate is None:
         raise ValueError("TileLang comparisons require a Triton baseline")
+    if ascendc_candidate is not None and tilelang_candidate is None:
+        raise ValueError("Ascend C comparisons require a TileLang baseline")
     inspections = {}
     evidence = {}
     if triton_candidate is not None:
@@ -64,6 +67,20 @@ def measure_pair(
             return result
 
         inspections["tilelang"] = inspect_tilelang
+    if ascendc_candidate is not None:
+        from ascendkernel.ascendc.runtime import capture_launches as ascendc_launches
+
+        operations["ascendc"] = partial(ascendc_candidate, *pair.raw.inputs)
+
+        def inspect_ascendc():
+            with ascendc_launches() as launches:
+                result = operations["ascendc"]()
+            if not launches:
+                raise RuntimeError(f"{pair.raw.name} did not launch an Ascend C kernel")
+            evidence["ascendc"] = {"launches": [asdict(entry) for entry in launches]}
+            return result
+
+        inspections["ascendc"] = inspect_ascendc
     metrics = check_pair(pair, **inspections)
     for label, operation in operations.items():
         if distributed.is_initialized():
@@ -131,6 +148,11 @@ def main() -> None:
         action="store_true",
         help="Include both Triton and TileLang-Ascend for four-way comparison",
     )
+    parser.add_argument(
+        "--ascendc",
+        action="store_true",
+        help="Compare all five backends including Ascend C",
+    )
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--iterations", type=int, default=50)
@@ -138,6 +160,8 @@ def main() -> None:
         "--output", type=Path, help="JSONL file, one suffix per HCCL rank"
     )
     options = parser.parse_args()
+    if options.ascendc:
+        options.tilelang = True
     if options.tilelang:
         options.triton = True
     if options.warmup < 1 or options.iterations < 3:
@@ -186,6 +210,11 @@ def main() -> None:
             from validation.tilelang_ascend import candidates as tilelang_candidates
 
             environment.update(tilelang_environment())
+        if options.ascendc:
+            from ascendkernel.ascendc.runtime import environment as ascendc_environment
+            from validation.ascendc import candidates as ascendc_candidates
+
+            environment.update(ascendc_environment())
         generate = distributed_pairs if multi else local_pairs
         matched = False
         for dtype in options.dtype or (["float16", "bfloat16"] if multi else DTYPES):
@@ -199,6 +228,9 @@ def main() -> None:
             tilelang_operations = (
                 tilelang_candidates(examples.dtype) if options.tilelang else {}
             )
+            ascendc_operations = (
+                ascendc_candidates(examples.dtype) if options.ascendc else {}
+            )
             for pair in generate(examples):
                 if options.operator and options.operator != pair.raw.name:
                     continue
@@ -209,6 +241,9 @@ def main() -> None:
                     options.warmup,
                     options.iterations,
                     triton_candidate=candidate,
+                    ascendc_candidate=ascendc_operations[pair.raw.name]
+                    if options.ascendc
+                    else None,
                     tilelang_candidate=tilelang_operations[pair.raw.name]
                     if options.tilelang
                     else None,
