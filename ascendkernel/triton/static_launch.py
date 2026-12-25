@@ -1,6 +1,9 @@
 """Reuse Triton's compiled grid for inference with tensor-only runtime arguments."""
 
+from __future__ import annotations
+
 import os
+from types import ModuleType
 
 try:
     import torch
@@ -16,6 +19,30 @@ except ImportError:
 
 # Keep only executable launchers. Inputs, outputs and ACL streams belong to each call.
 runners = {}
+
+
+def cached_gemm(
+    host: ModuleType,
+    kernel,
+    grid: tuple[int, int, int],
+    constants: tuple,
+    left: torch.Tensor,
+    right: torch.Tensor,
+) -> torch.Tensor | None:
+    """Keep compilation, tracing and unaligned buffers on the ordinary Triton path."""
+    if (
+        current_stream is None
+        or getattr(kernel, "pre_run_hooks", True)
+        or CompiledKernel.launch_enter_hook is not None
+        or CompiledKernel.launch_exit_hook is not None
+        or torch.autograd._profiler_enabled()
+        or os.environ.get("TRITON_DEBUG") == "1"
+    ):
+        return None
+    cached = runners.get((kernel, left.device, left.dtype, grid, constants))
+    if cached is None or cached[1] is None:
+        return None
+    return host.triton(left, right, *cached[1], grid[0])
 
 
 def launch(kernel, grid: tuple[int, int, int], tensors: tuple, constants: tuple):
