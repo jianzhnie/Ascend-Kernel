@@ -6,20 +6,20 @@ from ascendkernel.tilelang.runtime import Program, backend
 
 
 @cache
-def cube_program(dtype: str) -> Program:
+def cube_program(dtype: str, large: bool, wide: bool) -> Program:
     _, T = backend()
     batches = T.symbolic("batches")
     rows = T.symbolic("rows")
     columns = T.symbolic("columns")
     features = T.symbolic("features")
-    tile = 64
-    depth = 32
+    tile, depth = (128, 64) if large else (64, 32)
     row_tiles = rows // tile
     column_tiles = columns // tile
 
     # A3 requires the transposed right panel for full-precision Cube inputs.
-    transpose = dtype in ("float32", "int8")
+    transpose = wide or dtype in ("float32", "int8")
     accumulator_dtype = "int32" if dtype == "int8" else "float32"
+    result_dtype = accumulator_dtype if dtype == "int8" else dtype
     weight_shape = (
         (batches, columns, features) if transpose else (batches, features, columns)
     )
@@ -29,7 +29,7 @@ def cube_program(dtype: str) -> Program:
     def product(
         left: T.Tensor((batches, rows, features), dtype),
         right: T.Tensor(weight_shape, dtype),
-        result: T.Tensor((batches, rows, columns), accumulator_dtype),
+        result: T.Tensor((batches, rows, columns), result_dtype),
     ):
         with T.Kernel(batches * row_tiles * column_tiles, is_npu=True) as (block, _):
             batch = block // (row_tiles * column_tiles)
@@ -292,3 +292,72 @@ def adam_program(step: int, rate: float, decay: float) -> Program:
             T.copy(work, new_parameter[start])
 
     return Program(update, "adamw", (tile,))
+
+
+@cache
+def packed_program(kind: str, dtype: str, valid: int, epsilon: float) -> Program:
+    """Keep the packed gate and the RMS statistic on chip through final rounding."""
+    _, T = backend()
+    rows = T.symbolic("rows")
+    width = (valid + 63) // 64 * 64
+    group = min(8, 4096 // width)
+    gated = kind == "swiglu"
+    stride = width * (2 if gated else 1)
+    elements = group * width
+    low_precision = dtype != "float32"
+
+    @T.prim_func
+    def compute(
+        states: T.Tensor((rows, stride), dtype),
+        weights: T.Tensor((width,), dtype),
+        result: T.Tensor((rows, width), dtype),
+    ):
+        with T.Kernel(rows // (2 * group), is_npu=True) as (core, vector):
+            start = (2 * core + vector) * group
+            values = T.alloc_ub((group, width), "float32")
+            gates = T.alloc_ub((group, width), "float32")
+            work = T.alloc_ub((group, width), "float32")
+            if low_precision:
+                packed = T.alloc_ub((group, width), dtype)
+                T.copy(states[start, 0], packed)
+                T.tile.cast(values, packed, "CAST_NONE", elements)
+            else:
+                T.copy(states[start, 0], values)
+            if gated:
+                if low_precision:
+                    gate_input = T.alloc_ub((group, width), dtype)
+                    T.copy(states[start, width], gate_input)
+                    T.tile.cast(gates, gate_input, "CAST_NONE", elements)
+                else:
+                    T.copy(states[start, width], gates)
+                T.tile.mul(work, gates, -1.0)
+                T.tile.exp(work, work)
+                T.tile.add(work, work, 1.0)
+                T.tile.div(gates, gates, work)
+                T.tile.mul(values, values, gates)
+            else:
+                scale = T.alloc_ub((group, 1), "float32")
+                factor = T.alloc_ub((1, width), "float32")
+                if low_precision:
+                    weight_input = T.alloc_ub((1, width), dtype)
+                    T.copy(weights[0], weight_input)
+                    T.tile.cast(factor, weight_input, "CAST_NONE", width)
+                else:
+                    T.copy(weights[0], factor)
+                T.tile.mul(work, values, values)
+                T.reduce_sum(work, scale, dim=-1)
+                T.tile.mul(scale, scale, T.cast(1.0 / valid, "float32"))
+                T.tile.add(scale, scale, T.cast(epsilon, "float32"))
+                T.tile.sqrt(scale, scale)
+                T.tile.broadcast(work, scale)
+                T.tile.div(gates, values, work)
+                T.tile.broadcast(work, factor, axis=0)
+                T.tile.mul(values, gates, work)
+            if low_precision:
+                output = T.alloc_ub((group, width), dtype)
+                T.tile.cast(output, values, "CAST_RINT", elements)
+                T.copy(output, result[start, 0])
+            else:
+                T.copy(values, result[start, 0])
+
+    return Program(compute, "packed_" + kind, (group, width), dtype)

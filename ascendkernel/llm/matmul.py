@@ -20,14 +20,22 @@ def product(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.
         right = torch.nn.functional.pad(right, (0, padded_columns, 0, padded_features))
     output = left.new_empty(
         (batch, rows + padded_rows, columns + padded_columns),
-        dtype=torch.int32 if left.dtype == torch.int8 else torch.float32,
+        dtype=torch.int32 if left.dtype == torch.int8 else left.dtype,
     )
-    launch = program("cube", str(left.dtype).split(".")[-1])
+    large = (
+        left.dtype != torch.int8
+        and rows * columns >= 24 * 128 * 128
+        and not (rows % 128 or columns % 128 or features % 64)
+    )
+    launch = program(
+        "cube", str(left.dtype).split(".")[-1], large, output.size(-1) > 65535
+    )
     if launch.transpose_right:
         right = right.mT
     launch(left.contiguous(), right.contiguous(), output)
-    dtype = torch.int32 if left.dtype == torch.int8 else left.dtype
-    return output[:, :rows, :columns].to(dtype).contiguous()
+    if padded_rows or padded_columns:
+        return output[:, :rows, :columns].contiguous()
+    return output
 
 
 if torch is not None:
@@ -59,7 +67,9 @@ def bmm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tens
         or left.size(2) != right.size(1)
     ):
         raise ValueError("expected [B,M,K] and [B,K,N]")
-    return MatrixProduct.apply(program, left, right)
+    if torch.is_grad_enabled() and (left.requires_grad or right.requires_grad):
+        return MatrixProduct.apply(program, left, right)
+    return product(program, left, right)
 
 
 def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:

@@ -15,7 +15,7 @@ from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ascendkernel.llm.runtime import torch
+from ascendkernel.llm.runtime import device_guard, raw_stream, torch
 
 ARCH = "dav-2201"
 KINDS = (
@@ -102,10 +102,14 @@ def library() -> tuple[ctypes.CDLL, dict]:
         duration = (time.perf_counter() - start) * 1000
         lib = ctypes.CDLL(str(binary))
     pointer, integer = ctypes.c_void_p, ctypes.c_uint32
-    lib.launch_cube.argtypes = [pointer, integer] + [pointer] * 3 + [integer] * 5
+    lib.launch_cube.argtypes = [pointer, integer] + [pointer] * 3 + [integer] * 6
     lib.launch_vector.argtypes = (
         [pointer, integer] + [pointer] * 7 + [integer] * 4 + [ctypes.c_float] * 3
     )
+    lib.launch_packed.argtypes = (
+        [pointer, integer] + [pointer] * 3 + [integer] * 4 + [ctypes.c_float]
+    )
+    lib.launch_packed.restype = ctypes.c_int
     lib.launch_cube.restype = lib.launch_vector.restype = ctypes.c_int
     return lib, {
         "ascendc_compiler": version,
@@ -118,16 +122,20 @@ def environment() -> dict:
     return library()[1].copy()
 
 
-def cube(lib, stream, tensors, dtype):
+def cube(lib, stream, tensors, dtype, large, wide):
     a, b, result = tensors
     batch, rows, depth = a.shape
     columns = result.size(-1)
     if depth > 65535 or rows % 64 or columns % 64 or depth % 32:
         raise ValueError("Cube requires 64x64x32 padding and K stride at most 65535")
     code = ("float16", "bfloat16", "float32", "int8").index(dtype)
-    if b.shape != (batch, columns, depth) or result.shape != (batch, rows, columns):
+    if code < 2 and wide:
+        code += 4
+    panel = (batch, columns, depth) if code >= 2 else (batch, depth, columns)
+    if b.shape != panel or result.shape != (batch, rows, columns):
         raise ValueError("invalid Cube layout")
-    blocks = min(24, batch * (rows // 64) * (columns // 64))
+    side, step = (128, 64) if large else (64, 32)
+    blocks = min(24, batch * (rows // side) * (columns // side))
     status = lib.launch_cube(
         stream,
         blocks,
@@ -139,8 +147,9 @@ def cube(lib, stream, tensors, dtype):
         columns,
         depth,
         code,
+        large,
     )
-    return status, Launch("cube_product", (64, 64, 32), dtype, blocks)
+    return status, Launch("cube_product", (side, side, step), dtype, blocks)
 
 
 def vector(lib, stream, tensors, kind, parameters):
@@ -184,6 +193,12 @@ def program(name: str, *parameters):
     lib, _ = library()
     if name in ("point", "row", "cube"):
         kind = parameters[0]
+    elif name == "packed":
+        kind, dtype, width, epsilon = parameters
+        if not 0 < width <= 4096:
+            raise ValueError("packed width exceeds local memory")
+        code = ("float16", "bfloat16", "float32").index(dtype)
+        gated = kind == "swiglu"
     elif name == "index":
         kind = "scatter_rows" if parameters[0] else "gather_rows"
     else:
@@ -200,10 +215,27 @@ def program(name: str, *parameters):
             raise ValueError(
                 "expected contiguous 32-bit addressable tensors on one NPU"
             )
-        with torch.npu.device(device):
-            stream = torch.npu.current_stream(device).npu_stream
+        with device_guard(device):
+            stream = raw_stream(device.index)
             if name == "cube":
-                status, launch = cube(lib, stream, tensors, kind)
+                status, launch = cube(lib, stream, tensors, *parameters)
+            elif name == "packed":
+                x, weight, result = tensors
+                rows = x.size(0)
+                blocks = min(rows, 48)
+                status = lib.launch_packed(
+                    stream,
+                    blocks,
+                    x.data_ptr(),
+                    weight.data_ptr(),
+                    result.data_ptr(),
+                    rows,
+                    width,
+                    code,
+                    gated,
+                    epsilon,
+                )
+                launch = Launch("packed_" + kind, (1, width), dtype, blocks)
             else:
                 status, launch = vector(lib, stream, tensors, kind, parameters)
         if status:
@@ -214,5 +246,10 @@ def program(name: str, *parameters):
         if log is not None:
             log.append(launch)
 
-    run.transpose_right = name == "cube"
+    if name == "packed":
+        run.row_width = width
+        run.row_group = 1
+    run.transpose_right = name == "cube" and (
+        kind in ("float32", "int8") or parameters[2]
+    )
     return run

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from ascendkernel.llm.runtime import Program, torch, validate
+from ascendkernel.llm.runtime import Program, packed_rows, torch, validate
 
 
 def rows(
@@ -120,6 +120,16 @@ def rms_norm(
         or epsilon <= 0
     ):
         raise ValueError("expected weight [width] and positive epsilon")
+    if (
+        hidden_states.is_contiguous()
+        and weight.is_contiguous()
+        and hidden_states.size(-1) <= 4096
+        and not (
+            torch.is_grad_enabled()
+            and (hidden_states.requires_grad or weight.requires_grad)
+        )
+    ):
+        return packed_rows(program, hidden_states, weight, epsilon)
     return RMSNorm.apply(program, hidden_states, weight, epsilon)
 
 

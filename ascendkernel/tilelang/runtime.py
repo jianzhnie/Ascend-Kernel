@@ -15,6 +15,8 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from ascendkernel.llm.runtime import device_guard, raw_stream
+
 try:
     import torch
 except ImportError:
@@ -115,6 +117,7 @@ def compile_program(name: str, parameters: tuple[int | str | float, ...]) -> Art
 
     factories = {
         "cube": kernels.cube_program,
+        "packed": kernels.packed_program,
         "point": kernels.point_program,
         "row": kernels.row_program,
         "transpose": kernels.transpose_program,
@@ -145,6 +148,9 @@ class Launcher:
             library.write(artifact.library)
             library.flush()
             self.dispatch = ctypes.CDLL(library.name).call
+        if artifact.launch.kernel.startswith("packed_"):
+            group, self.row_width = artifact.launch.tile
+            self.row_group = group * 2
         self.arity = artifact.arity
         self.dimensions = artifact.dimensions
         self.launch = artifact.launch
@@ -166,10 +172,8 @@ class Launcher:
             raise ValueError("expected contiguous input and output buffers on one NPU")
         pointers = [t.data_ptr() for t in tensors]
         sizes = [tensors[i].size(j) for i, j in self.dimensions]
-        with torch.npu.device(device):
-            self.dispatch(
-                *pointers, *sizes, torch.npu.current_stream(device).npu_stream
-            )
+        with device_guard(device):
+            self.dispatch(*pointers, *sizes, raw_stream(device.index))
         launches = recording.get()
         if launches is not None:
             launches.append(self.launch)
@@ -178,4 +182,7 @@ class Launcher:
 @cache
 def program(name: str, *parameters: int | str | float) -> Launcher:
     artifact = compiler().submit(compile_program, name, parameters).result()
-    return Launcher(artifact)
+    launcher = Launcher(artifact)
+    if name == "cube" and parameters[2]:
+        launcher.transpose_right = True
+    return launcher

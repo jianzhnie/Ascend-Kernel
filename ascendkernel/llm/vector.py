@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ascendkernel.llm.runtime import Program, torch, validate
+from ascendkernel.llm.runtime import Program, packed_rows, torch, validate
 
 
 def padded(states: torch.Tensor) -> torch.Tensor:
@@ -114,6 +114,13 @@ def activation(program: Program, states: torch.Tensor, kind: str) -> torch.Tenso
         kind in ("swiglu", "geglu") and states.size(-1) % 2
     ):
         raise ValueError("expected a supported activation and even gate width")
+    if (
+        kind == "swiglu"
+        and states.is_contiguous()
+        and states.size(-1) <= 8192
+        and not (torch.is_grad_enabled() and states.requires_grad)
+    ):
+        return packed_rows(program, states)
     return Activation.apply(program, states, kind)
 
 

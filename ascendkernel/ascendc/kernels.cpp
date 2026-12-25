@@ -1,6 +1,6 @@
 #include "acl/acl.h"
 #include "cube.h"
-#include "vector.h"
+#include "packed.h"
 
 extern "C" [[bisheng::core_ratio(0, 1)]] __global__ __aicore__
 void llm_vector(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR d, GM_ADDR e,
@@ -65,8 +65,8 @@ void llm_vector(GM_ADDR a, GM_ADDR b, GM_ADDR c, GM_ADDR d, GM_ADDR e,
 }
 
 extern "C" int launch_cube(void* stream, uint32_t grid, uint8_t* a, uint8_t* b, uint8_t* c,
-                           uint32_t batch, uint32_t m, uint32_t n, uint32_t k, uint32_t dtype) {
-    llm_cube<<<grid, nullptr, stream>>>(a, b, c, batch, m, n, k, dtype);
+                           uint32_t batch, uint32_t m, uint32_t n, uint32_t k, uint32_t dtype, uint32_t large) {
+    llm_cube<<<grid, nullptr, stream>>>(a, b, c, batch, m, n, k, dtype, large);
     return aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL);
 }
 
@@ -75,5 +75,12 @@ extern "C" int launch_vector(void* stream, uint32_t grid, uint8_t* a, uint8_t* b
                              uint32_t kind, uint32_t count, uint32_t width,
                              uint32_t valid, float p, float q, float r) {
     llm_vector<<<grid, nullptr, stream>>>(a, b, c, d, e, f, g, kind, count, width, valid, p, q, r);
+    return aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL);
+}
+
+extern "C" int launch_packed(void* stream, uint32_t grid, uint8_t* x, uint8_t* w, uint8_t* y,
+                             uint32_t rows, uint32_t width, uint32_t dtype, uint32_t gated,
+                             float epsilon) {
+    llm_packed<<<grid, nullptr, stream>>>(x, w, y, rows, width, dtype, gated, epsilon);
     return aclrtPeekAtLastError(ACL_RT_THREAD_LEVEL);
 }

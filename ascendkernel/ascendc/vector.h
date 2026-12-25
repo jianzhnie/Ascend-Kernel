@@ -11,11 +11,12 @@ enum VectorKind : uint32_t {
 };
 
 constexpr uint32_t kWidth = 2048;
+constexpr uint32_t kMaxRow = 4096;
 constexpr uint32_t kSquare = 32;
 using Buffer = LocalTensor<float>;
 
 __aicore__ inline Buffer BufferAt(uint32_t index) {
-    return Buffer(TPosition::VECCALC, index * kWidth * sizeof(float), kWidth);
+    return Buffer(TPosition::VECCALC, index * kMaxRow * sizeof(float), kMaxRow);
 }
 
 __aicore__ inline GlobalTensor<float> FloatTensor(GM_ADDR address) {
@@ -66,32 +67,33 @@ __aicore__ inline void Normalize(uint32_t kind, uint32_t width, uint32_t valid,
     }
 }
 
-__aicore__ inline void Activate(uint32_t kind, Buffer x, Buffer y, Buffer output) {
+__aicore__ inline void Activate(uint32_t kind, Buffer x, Buffer y, Buffer output,
+                               uint32_t size = kWidth) {
     if (kind == GELU_TANH) {
-        Mul(output, x, x, kWidth);
+        Mul(output, x, x, size);
         PipeBarrier<PIPE_V>();
-        Muls(output, output, 0.044715f, kWidth);
+        Muls(output, output, 0.044715f, size);
         PipeBarrier<PIPE_V>();
-        Adds(output, output, 1.0f, kWidth);
+        Adds(output, output, 1.0f, size);
         PipeBarrier<PIPE_V>();
-        Mul(output, output, x, kWidth);
+        Mul(output, output, x, size);
         PipeBarrier<PIPE_V>();
-        Muls(output, output, -1.595769121605731f, kWidth);
+        Muls(output, output, -1.595769121605731f, size);
     } else {
-        Muls(output, x, -1.0f, kWidth);
+        Muls(output, x, -1.0f, size);
     }
     PipeBarrier<PIPE_V>();
-    Exp(output, output, kWidth);
+    Exp(output, output, size);
     PipeBarrier<PIPE_V>();
-    Adds(output, output, 1.0f, kWidth);
+    Adds(output, output, 1.0f, size);
     if (kind == SIGMOID) {
-        Duplicate(x, 1.0f, kWidth);
+        Duplicate(x, 1.0f, size);
     }
     PipeBarrier<PIPE_V>();
-    Div(output, x, output, kWidth);
+    Div(output, x, output, size);
     if (kind == SWIGLU) {
         PipeBarrier<PIPE_V>();
-        Mul(output, output, y, kWidth);
+        Mul(output, output, y, size);
     }
 }
 
