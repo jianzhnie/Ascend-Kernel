@@ -113,3 +113,36 @@ def test_flash_attention_forward_and_backward(
         (query, key, value),
         410,
     )
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_empty_and_late_masked_tiles(dtype: torch.dtype) -> None:
+    """A fully hidden first tile must not poison later keys or any gradients."""
+    generator = torch.Generator().manual_seed(319)
+    host = [
+        torch.randn(shape, generator=generator, dtype=dtype)
+        for shape in ((1, 7, 4, 18), (1, 73, 2, 18), (1, 73, 2, 21))
+    ]
+    keep = torch.zeros((1, 7, 73), dtype=torch.bool)
+    keep[:, 1:, 64:] = True
+    keep[:, 3, :10] = True
+    device_inputs = [t.to("npu").requires_grad_() for t in host]
+    cpu_inputs = [t.double().requires_grad_() for t in host]
+    query, key, value = cpu_inputs
+    expected = torch.nn.functional.scaled_dot_product_attention(
+        query.transpose(1, 2),
+        key.repeat_interleave(2, 2).transpose(1, 2),
+        value.repeat_interleave(2, 2).transpose(1, 2),
+        attn_mask=keep[:, None],
+    ).transpose(1, 2)
+    actual = flash_attention(*device_inputs, attention_mask=keep.to("npu"))
+    upstream = torch.randn(expected.shape, generator=generator, dtype=dtype)
+    gradients = torch.autograd.grad(actual, device_inputs, upstream.to("npu"))
+    targets = torch.autograd.grad(expected, cpu_inputs, upstream.double())
+    torch.npu.synchronize()
+    assert actual[0, 0].cpu().count_nonzero() == 0
+    for result, reference in zip(
+        (actual, *gradients), (expected, *targets), strict=True
+    ):
+        error = (result.detach().cpu().double() - reference).norm() / reference.norm()
+        assert error < max(2 * torch.finfo(dtype).eps, 2e-5)

@@ -121,6 +121,7 @@ if triton is not None:
         grad_output_pointer,
         output_pointer,
         grad_input_pointer,
+        scale: tl.constexpr,
         hidden_size: tl.constexpr,
         BLOCK_SIZE: tl.constexpr,
     ):
@@ -135,7 +136,7 @@ if triton is not None:
         dot_product = tl.sum(grad_output * output, axis=0)
         tl.store(
             grad_input_pointer + offsets,
-            output * (grad_output - dot_product),
+            output * (grad_output - dot_product) * scale,
             mask=mask,
         )
 
@@ -218,15 +219,24 @@ if triton is not None:
             context: torch.autograd.function.FunctionCtx, grad_output: torch.Tensor
         ) -> tuple[torch.Tensor]:
             (output,) = context.saved_tensors
-            grad_input = torch.empty_like(output)
-            softmax_backward_kernel[(output.numel() // output.shape[-1],)](
-                grad_output.contiguous(),
-                output,
-                grad_input,
-                output.shape[-1],
-                BLOCK_SIZE=triton.next_power_of_2(output.shape[-1]),
-            )
-            return (grad_input,)
+            return (softmax_gradient(grad_output, output, 1.0),)
+
+
+def softmax_gradient(
+    gradient: torch.Tensor, output: torch.Tensor, scale: float
+) -> torch.Tensor:
+    """Use saved probabilities for both ordinary and scaled masked softmax."""
+    result = torch.empty_like(output)
+    width = output.size(-1)
+    softmax_backward_kernel[(output.numel() // width,)](
+        gradient.contiguous(),
+        output,
+        result,
+        scale,
+        width,
+        BLOCK_SIZE=triton.next_power_of_2(width),
+    )
+    return result
 
 
 def layer_norm(

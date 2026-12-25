@@ -82,9 +82,10 @@ def test_rms_norm_matches_float32_reference(dtype: torch.dtype) -> None:
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
-def test_rms_norm_forward_and_backward(dtype: torch.dtype) -> None:
-    hidden_states = random_tensor((3, 5, 67), dtype, 102).requires_grad_()
-    weight = random_tensor((67,), dtype, 103).requires_grad_()
+@pytest.mark.parametrize("width", [67, 1536])
+def test_rms_norm_forward_and_backward(dtype: torch.dtype, width: int) -> None:
+    hidden_states = random_tensor((3, 5, width), dtype, 102).requires_grad_()
+    weight = random_tensor((width,), dtype, 103).requires_grad_()
     reference_states = hidden_states.detach().clone().requires_grad_()
     reference_weight = weight.detach().clone().requires_grad_()
     states_float = reference_states.float()

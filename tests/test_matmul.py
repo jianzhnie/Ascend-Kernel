@@ -6,7 +6,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("triton")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.triton import gemm, grouped_gemm
+from ascendkernel.triton import bmm, gemm, grouped_gemm
 
 pytestmark = [
     pytest.mark.npu,
@@ -114,3 +114,24 @@ def test_non_contiguous_input_is_rejected() -> None:
     right = torch.randn((16, 16), device="npu", dtype=torch.float16)
     with pytest.raises(ValueError, match="contiguous"):
         gemm(left, right)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_strided_batch_product_and_gradients(dtype: torch.dtype) -> None:
+    generator = torch.Generator().manual_seed(74)
+    left = torch.randn(3, 33, 17, dtype=dtype, generator=generator)
+    right = torch.randn(3, 21, 33, dtype=dtype, generator=generator)
+    gradient = torch.randn(3, 17, 21, dtype=dtype, generator=generator)
+    inputs = [t.to("npu").transpose(1, 2).requires_grad_() for t in (left, right)]
+    cpu = [t.double().transpose(1, 2).requires_grad_() for t in (left, right)]
+    expected = torch.bmm(*cpu)
+    actual = bmm(*inputs)
+    gradients = torch.autograd.grad(actual, inputs, gradient.to("npu"))
+    targets = torch.autograd.grad(expected, cpu, gradient.double())
+    torch.npu.synchronize()
+    for result, reference in zip(
+        (actual, *gradients), (expected, *targets), strict=True
+    ):
+        assert result.dtype == dtype
+        difference = result.detach().cpu().double() - reference
+        assert difference.norm() / reference.norm() < max(torch.finfo(dtype).eps, 2e-5)

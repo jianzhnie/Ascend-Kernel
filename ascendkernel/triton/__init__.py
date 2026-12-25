@@ -55,12 +55,20 @@ from ascendkernel.triton.linear_attention import (
     varlen_gated_delta_rule,
     wy_fast,
 )
+from ascendkernel.triton.llm_decode import indexed_attention, mla_prolog
+from ascendkernel.triton.llm_quantization import (
+    dynamic_quant,
+    quant_matmul,
+    weight_only_gemm,
+)
+from ascendkernel.triton.llm_routing import route_two
+from ascendkernel.triton.llm_vector import scaled_masked_softmax
 from ascendkernel.triton.loss import (
     chunk_cross_entropy,
     cross_entropy,
     fused_linear_cross_entropy,
 )
-from ascendkernel.triton.matmul import gemm, grouped_gemm
+from ascendkernel.triton.matmul import bmm, gemm, grouped_gemm
 from ascendkernel.triton.mhc import mhc_post, mhc_pre_sinkhorn_premix, sinkhorn
 from ascendkernel.triton.moe import moe_token_permute, moe_token_unpermute
 from ascendkernel.triton.normalization import (
@@ -105,6 +113,7 @@ from ascendkernel.triton.specialized import (
 __all__ = [
     "adamw_update",
     "add_rms_norm",
+    "bmm",
     "build_sparse_indices",
     "causal_conv1d",
     "causal_conv1d_update",
@@ -120,6 +129,7 @@ __all__ = [
     "dropout_add_rms_norm",
     "dsa_decode",
     "dsa_prefill",
+    "dynamic_quant",
     "engram_gate",
     "flash_attention",
     "fp4_gemm",
@@ -129,6 +139,7 @@ __all__ = [
     "gemm",
     "gla_recurrence",
     "grouped_gemm",
+    "indexed_attention",
     "int8_gemm",
     "kda_recurrence",
     "l2_norm",
@@ -136,9 +147,11 @@ __all__ = [
     "lightning_indexer_score",
     "mhc_post",
     "mhc_pre_sinkhorn_premix",
+    "mla_prolog",
     "moe_token_permute",
     "moe_token_unpermute",
     "paged_attention",
+    "quant_matmul",
     "quantize_fp4",
     "quantize_paged_kv_cache",
     "quantize_fp8",
@@ -154,12 +167,15 @@ __all__ = [
     "rotary_position_embedding_inplace",
     "rotary_position_embedding_qk",
     "rotary_position_embedding_qk_inplace",
+    "route_two",
+    "scaled_masked_softmax",
     "sinkhorn",
     "softmax",
     "solve_tril",
     "sparse_mla",
     "sparse_shared_kv_attention",
     "swiglu",
+    "weight_only_gemm",
     "write_paged_kv_cache",
     "wy_fast",
     "apply_grammar_bitmask",

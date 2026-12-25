@@ -58,10 +58,18 @@ if triton is not None:
         left_row_stride: tl.constexpr,
         right_row_stride: tl.constexpr,
         output_row_stride: tl.constexpr,
+        left_batch_stride: tl.constexpr,
+        right_batch_stride: tl.constexpr,
+        left_column_stride: tl.constexpr,
+        right_column_stride: tl.constexpr,
         BLOCK_ROWS: tl.constexpr,
         BLOCK_COLUMNS: tl.constexpr,
         BLOCK_REDUCTION: tl.constexpr,
     ):
+        batch = tl.program_id(1)
+        left_pointer += batch * left_batch_stride
+        right_pointer += batch * right_batch_stride
+        output_pointer += batch * row_count * column_count
         tile_id = tl.program_id(0)
         row_tile_count = tl.cdiv(row_count, BLOCK_ROWS)
         row_tile_id = tile_id % row_tile_count
@@ -75,7 +83,7 @@ if triton is not None:
             left = tl.load(
                 left_pointer
                 + row_indices[:, None] * left_row_stride
-                + current_reduction[None, :],
+                + current_reduction[None, :] * left_column_stride,
                 mask=(row_indices[:, None] < row_count)
                 & (current_reduction[None, :] < reduction_size),
                 other=0.0,
@@ -83,7 +91,7 @@ if triton is not None:
             right = tl.load(
                 right_pointer
                 + current_reduction[:, None] * right_row_stride
-                + column_indices[None, :],
+                + column_indices[None, :] * right_column_stride,
                 mask=(current_reduction[:, None] < reduction_size)
                 & (column_indices[None, :] < column_count),
                 other=0.0,
@@ -223,16 +231,21 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """
     require_backend()
     validate_matmul_inputs(left, right)
-    row_count, reduction_size = left.shape
-    column_count = right.shape[1]
-    output = torch.empty(
-        (row_count, column_count), dtype=left.dtype, device=left.device
-    )
+    return matrix_product(left, right)
+
+
+def matrix_product(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+    """Launch one grid for a validated matrix or equal-sized strided batches."""
+    row_count, reduction_size = left.shape[-2:]
+    column_count = right.shape[-1]
+    output = left.new_empty((*left.shape[:-1], column_count))
+    batched = left.ndim == 3
     block_rows = triton.next_power_of_2(max(16, min(128, row_count)))
     block_columns = triton.next_power_of_2(max(16, min(128, column_count)))
     block_reduction = triton.next_power_of_2(max(16, min(64, reduction_size)))
     grid = (
         triton.cdiv(row_count, block_rows) * triton.cdiv(column_count, block_columns),
+        left.shape[0] if batched else 1,
     )
     gemm_kernel[grid](
         left,
@@ -241,9 +254,13 @@ def gemm_forward(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
         row_count,
         column_count,
         reduction_size,
-        left.stride(0),
-        right.stride(0),
-        output.stride(0),
+        left.stride(-2),
+        right.stride(-2),
+        output.stride(-2),
+        left.stride(0) if batched else 0,
+        right.stride(0) if batched else 0,
+        left.stride(-1),
+        right.stride(-1),
         BLOCK_ROWS=block_rows,
         BLOCK_COLUMNS=block_columns,
         BLOCK_REDUCTION=block_reduction,
@@ -370,6 +387,20 @@ def grouped_gemm_weight_backward(
 
 if triton is not None:
 
+    class BatchedGEMMFunction(torch.autograd.Function):
+        @staticmethod
+        def forward(context, left, right):
+            context.save_for_backward(left, right)
+            return matrix_product(left, right)
+
+        @staticmethod
+        def backward(context, gradient):
+            left, right = context.saved_tensors
+            gradient = gradient.contiguous()
+            return matrix_product(gradient, right.transpose(1, 2)), matrix_product(
+                left.transpose(1, 2), gradient
+            )
+
     class GEMMFunction(torch.autograd.Function):
         @staticmethod
         def forward(
@@ -459,3 +490,28 @@ def grouped_gemm(
     if int(counts.sum()) != left.shape[0]:
         raise ValueError("group_row_counts must sum to left.shape[0]")
     return GroupedGEMMFunction.apply(left, right, group_row_counts)
+
+
+def bmm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+    """Multiply strided [B,M,K] and [B,K,N] on NPU with FP32 accumulation.
+
+    FP16, BF16 and FP32 share the input dtype and return a fresh contiguous result.
+    """
+    require_backend()
+    if (
+        left.ndim != 3
+        or right.ndim != 3
+        or left.shape[0] != right.shape[0]
+        or left.shape[2] != right.shape[1]
+        or not left.numel()
+        or not right.numel()
+    ):
+        raise ValueError("expected nonempty [B,M,K] and [B,K,N]")
+    if (
+        left.device.type != "npu"
+        or left.device != right.device
+        or left.dtype != right.dtype
+        or left.dtype not in (torch.float16, torch.bfloat16, torch.float32)
+    ):
+        raise ValueError("expected matching FP16, BF16 or FP32 tensors on one NPU")
+    return BatchedGEMMFunction.apply(left, right)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ascendkernel.triton.attention_backward import key_value_gradients
+
 try:
     import torch
     import triton
@@ -108,11 +110,14 @@ if triton is not None:
             scores = tl.dot(query, tl.trans(key)) * scale
             score_mask = key_indices[None, :] < key_length
             if HAS_ATTENTION_MASK:
-                score_mask &= tl.load(
+                score_mask = score_mask & tl.load(
                     attention_mask_pointer
                     + batch_index * query_length * key_length
                     + query_indices[:, None] * key_length
-                    + key_indices[None, :]
+                    + key_indices[None, :],
+                    mask=(query_indices[:, None] < query_length)
+                    & (key_indices[None, :] < key_length),
+                    other=0,
                 ).to(tl.int1)
             if IS_CAUSAL:
                 diagonal_offset = key_length - query_length
@@ -122,8 +127,9 @@ if triton is not None:
             scores = tl.where(score_mask, scores, float("-inf"))
             block_maximum = tl.max(scores, axis=1)
             new_maximum = tl.maximum(running_maximum, block_maximum)
-            correction = tl.exp(running_maximum - new_maximum)
-            probabilities = tl.exp(scores - new_maximum[:, None])
+            safe_maximum = tl.where(new_maximum == float("-inf"), 0.0, new_maximum)
+            correction = tl.exp(running_maximum - safe_maximum)
+            probabilities = tl.exp(scores - safe_maximum[:, None])
             running_sum = running_sum * correction + tl.sum(probabilities, axis=1)
             value = tl.load(
                 value_base
@@ -136,8 +142,11 @@ if triton is not None:
             accumulator = accumulator * correction[:, None]
             accumulator = tl.dot(probabilities.to(value.dtype), value, accumulator)
             running_maximum = new_maximum
-        output = accumulator / running_sum[:, None]
-        log_sum_exp = running_maximum + tl.log(running_sum)
+        denominator = tl.where(running_sum > 0.0, running_sum, 1.0)
+        output = accumulator / denominator[:, None]
+        log_sum_exp = tl.where(
+            running_sum > 0.0, running_maximum + tl.log(denominator), float("inf")
+        )
         tl.store(
             log_sum_exp_pointer + batch_head_index * query_length + query_indices,
             log_sum_exp,
@@ -164,8 +173,8 @@ def flash_attention_forward(
     scale: float | None = None,
     is_causal: bool = False,
     attention_mask: torch.Tensor | None = None,
-) -> torch.Tensor:
-    """Compute BSHD attention with online FP32 softmax and GQA/MQA support.
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return BSHD attention and FP32 log normalizers (+inf for empty rows).
 
     query is [B, Sq, Hq, D], key is [B, Sk, Hkv, D], and value is
     [B, Sk, Hkv, Dv]. Inputs are contiguous and are not modified. For causal
@@ -192,7 +201,7 @@ def flash_attention_forward(
     if is_causal and query.shape[1] > key.shape[1]:
         raise ValueError("causal attention requires query_length <= key_length")
     if attention_mask is not None:
-        if attention_mask.numel() != query.shape[0] * query.shape[1] * key.shape[1]:
+        if attention_mask.shape != (query.size(0), query.size(1), key.size(1)):
             raise ValueError("attention_mask must have shape [B,Sq,Sk]")
         if attention_mask.dtype != torch.bool or attention_mask.device != query.device:
             raise ValueError("attention_mask must be bool and on the query NPU")
@@ -207,7 +216,8 @@ def flash_attention_forward(
         dtype=torch.float32,
         device=query.device,
     )
-    query_block_size = 64 if query.shape[1] <= 64 else 256
+    # Large query tiles overflow the A3 unified buffer during unmasked recomputation.
+    query_block_size = 64
     key_block_size = 64
     flash_attention_kernel[
         (
@@ -232,8 +242,8 @@ def flash_attention_forward(
         IS_CAUSAL=is_causal,
         BLOCK_QUERIES=query_block_size,
         BLOCK_KEYS=key_block_size,
-        BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
-        BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
+        BLOCK_HEAD=max(16, triton.next_power_of_2(query.shape[3])),
+        BLOCK_VALUE=max(16, triton.next_power_of_2(value.shape[3])),
     )
     return output, log_sum_exp
 
@@ -328,11 +338,14 @@ if triton is not None:
             scores = tl.dot(query, tl.trans(key)) * scale
             score_mask = key_indices[None, :] < key_length
             if HAS_ATTENTION_MASK:
-                score_mask &= tl.load(
+                score_mask = score_mask & tl.load(
                     attention_mask_pointer
                     + batch_index * query_length * key_length
                     + query_indices[:, None] * key_length
-                    + key_indices[None, :]
+                    + key_indices[None, :],
+                    mask=(query_indices[:, None] < query_length)
+                    & (key_indices[None, :] < key_length),
+                    other=0,
                 ).to(tl.int1)
             if IS_CAUSAL:
                 score_mask &= key_indices[None, :] <= (
@@ -421,55 +434,20 @@ if triton is not None:
                     IS_CAUSAL=context.is_causal,
                     BLOCK_QUERIES=32,
                     BLOCK_KEYS=32,
-                    BLOCK_HEAD=triton.next_power_of_2(query.shape[3]),
-                    BLOCK_VALUE=triton.next_power_of_2(value.shape[3]),
+                    BLOCK_HEAD=max(16, triton.next_power_of_2(query.shape[3])),
+                    BLOCK_VALUE=max(16, triton.next_power_of_2(value.shape[3])),
                 )
-            grad_key = torch.zeros_like(key)
-            grad_value = torch.zeros_like(value)
-            query_groups = query.shape[2] // key.shape[2]
-            for batch_index in range(query.shape[0]):
-                for key_head_index in range(key.shape[2]):
-                    key_float = key[batch_index, :, key_head_index].float()
-                    value_float = value[batch_index, :, key_head_index].float()
-                    for group_index in range(query_groups):
-                        query_head_index = key_head_index * query_groups + group_index
-                        query_float = query[batch_index, :, query_head_index].float()
-                        scores = query_float @ key_float.t() * context.scale
-                        if context.attention_mask is not None:
-                            scores = scores.masked_fill(
-                                ~context.attention_mask[batch_index], float("-inf")
-                            )
-                        if context.is_causal:
-                            query_positions = torch.arange(
-                                query.shape[1], device=query.device
-                            )[:, None]
-                            key_positions = torch.arange(
-                                key.shape[1], device=key.device
-                            )[None, :]
-                            scores = scores.masked_fill(
-                                key_positions
-                                > query_positions + key.shape[1] - query.shape[1],
-                                float("-inf"),
-                            )
-                        probabilities = torch.exp(
-                            scores
-                            - log_sum_exp[batch_index, query_head_index].unsqueeze(-1)
-                        )
-                        head_grad_output = grad_output[
-                            batch_index, :, query_head_index
-                        ].float()
-                        grad_value[batch_index, :, key_head_index] += (
-                            probabilities.t() @ head_grad_output
-                        )
-                        grad_probabilities = head_grad_output @ value_float.t()
-                        grad_scores = probabilities * (
-                            grad_probabilities
-                            - delta[batch_index, query_head_index].unsqueeze(-1)
-                        )
-                        grad_scores *= context.scale
-                        grad_key[batch_index, :, key_head_index] += (
-                            grad_scores.t() @ query_float
-                        )
+            grad_key, grad_value = key_value_gradients(
+                query,
+                key,
+                value,
+                grad_output,
+                log_sum_exp,
+                delta,
+                context.attention_mask,
+                context.scale,
+                context.is_causal,
+            )
             return grad_query, grad_key, grad_value, None, None, None
 
 
@@ -481,7 +459,11 @@ def flash_attention(
     is_causal: bool = False,
     attention_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Compute BSHD attention with online FP32 softmax and autograd support."""
+    """Compute BSHD attention with online FP32 softmax and autograd support.
+
+    A contiguous boolean [B,Sq,Sk] mask keeps True entries for every head.
+    Fully hidden rows return zero and contribute zero gradient.
+    """
     require_backend()
     validate_attention_tensor(query, "query")
     validate_attention_tensor(key, "key")
@@ -503,7 +485,7 @@ def flash_attention(
     if is_causal and query.shape[1] > key.shape[1]:
         raise ValueError("causal attention requires query_length <= key_length")
     if attention_mask is not None:
-        if attention_mask.numel() != query.shape[0] * query.shape[1] * key.shape[1]:
+        if attention_mask.shape != (query.size(0), query.size(1), key.size(1)):
             raise ValueError("attention_mask must have shape [B,Sq,Sk]")
         if attention_mask.dtype != torch.bool or attention_mask.device != query.device:
             raise ValueError("attention_mask must be bool and on the query NPU")

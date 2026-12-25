@@ -230,7 +230,10 @@ if triton is not None:
                 device=hidden_states.device,
             )
             row_count = hidden_states.numel() // hidden_states.shape[-1]
-            rms_norm_kernel[(triton.cdiv(row_count, 16),)](
+            block_width = triton.next_power_of_2(hidden_states.size(-1))
+            # Bound the FP32 working set on Ascend for wide latent projections.
+            block_rows = max(1, min(16, 8192 // block_width))
+            rms_norm_kernel[(triton.cdiv(row_count, block_rows),)](
                 hidden_states,
                 weight,
                 output,
@@ -238,8 +241,8 @@ if triton is not None:
                 row_count,
                 hidden_states.shape[-1],
                 epsilon,
-                BLOCK_SIZE=triton.next_power_of_2(hidden_states.shape[-1]),
-                BLOCK_ROWS=16,
+                BLOCK_SIZE=block_width,
+                BLOCK_ROWS=block_rows,
             )
             context.save_for_backward(hidden_states, weight, reciprocal_rms)
             return output

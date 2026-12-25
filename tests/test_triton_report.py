@@ -1,0 +1,152 @@
+"""Device-independent validation of three- and four-backend reports."""
+
+import csv
+import json
+
+import pytest
+
+from benchmarks.triton_report import export
+
+
+def measurement(rank: int) -> dict:
+    metrics = [
+        {"relative_l2": 0.001, "max_absolute_error": 0.01, "finite_mask_matches": True}
+    ]
+    result = {
+        "accuracy": metrics,
+        "latency": {
+            "warmup_iterations": 1,
+            "measured_iterations": 3,
+            "p50_microseconds": 20.0,
+            "p95_microseconds": 30.0,
+            "p99_microseconds": 40.0,
+        },
+        "peak_extra_bytes": 128,
+    }
+    return {
+        "seed": 1,
+        "torch": "test",
+        "torch_npu": "test",
+        "cann": "test",
+        "device_name": "test",
+        "triton_ascend": "test",
+        "triton_version": "test",
+        "mode": "eager",
+        "threads": 2,
+        "suite": "distributed",
+        "profile": "standard",
+        "operator": "all_gather_gemm",
+        "direction": "forward",
+        "dtype": "float16",
+        "world_size": 2,
+        "rank": rank,
+        "inputs": [{"shape": [3, 7]}],
+        "native_api": "npu_all_gather_base_mm",
+        "raw": result,
+        "native": result,
+        "vs_raw": metrics,
+        "triton": {
+            **result,
+            "latency": {**result["latency"], "p50_microseconds": 10.0},
+            "vs_raw": metrics,
+            "vs_native": metrics,
+            "speedup_vs_raw": 2.0,
+            "speedup_vs_native": 2.0,
+            "path": "HCCL+gemm",
+            "launches": [{"kernel": "gemm_kernel", "constants": {"BLOCK_ROWS": 16}}],
+        },
+    }
+
+
+def test_report_keeps_both_ranks(tmp_path):
+    source = tmp_path / "records.jsonl"
+    target = tmp_path / "report.csv"
+    source.write_text("\n".join(json.dumps(measurement(rank)) for rank in range(2)))
+    export([source], target)
+    with target.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row["rank"] for row in rows] == ["0", "1"]
+    assert rows[0]["triton_tiles"] == "BLOCK_ROWS=16"
+    assert float(rows[1]["speedup_vs_raw"]) == 2.0
+    assert float(rows[1]["triton_calls_per_second"]) == 100000
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "duplicate rank",
+        "incomplete rank",
+        "incompatible benchmark",
+        "missing Triton",
+        "speedup",
+    ],
+)
+def test_report_rejects_inconsistent_records(tmp_path, error):
+    records = [measurement(0), measurement(1)]
+    if error == "duplicate rank":
+        records[1]["rank"] = 0
+    elif error == "incomplete rank":
+        records.pop()
+    elif error == "incompatible benchmark":
+        records[1]["triton_version"] = "different"
+    elif error == "missing Triton":
+        records[0]["triton"]["launches"] = []
+    else:
+        records[1]["triton"]["speedup_vs_native"] = 0.5
+    source = tmp_path / "records.jsonl"
+    source.write_text("\n".join(map(json.dumps, records)))
+    target = tmp_path / "report.csv"
+    with pytest.raises(ValueError, match=error):
+        export([source], target)
+    assert not target.exists()
+
+
+def test_tilelang_report_checks_launch_and_build(tmp_path):
+    records = [measurement(0), measurement(1)]
+    for record in records:
+        record.update(
+            tilelang_version="0.1.4",
+            tilelang_target="ascendc",
+            tilelang_build="test",
+            tilelang={
+                **record["triton"],
+                "launches": [
+                    {
+                        "kernel": "cube_product",
+                        "tile": [64, 64, 32],
+                        "dtype": "float16",
+                        "jit_ms": 1.125,
+                    }
+                ],
+                "vs_triton": record["vs_raw"],
+                "speedup_vs_triton": 1.0,
+            },
+        )
+    source = tmp_path / "records.jsonl"
+    target = tmp_path / "report.csv"
+
+    def convert():
+        source.write_text("\n".join(map(json.dumps, records)))
+        export([source], target)
+
+    convert()
+    with target.open() as stream:
+        row = next(csv.DictReader(stream))
+    assert row["tilelang_tiles"] == "64x64x32"
+    assert float(row["tilelang_jit_ms"]) == 1.125
+    assert float(row["tilelang_speedup_vs_triton"]) == 1
+    assert float(row["triton_speedup_vs_native"]) == 2
+    records[1]["tilelang_build"] = "other"
+    with pytest.raises(ValueError, match="incompatible benchmark"):
+        convert()
+    records[1]["tilelang_build"] = "test"
+    tilelang = records[1]["tilelang"]
+    tilelang["launches"][0]["jit_ms"] = float("nan")
+    with pytest.raises(ValueError, match="invalid TileLang JIT"):
+        convert()
+    tilelang["launches"] = []
+    with pytest.raises(ValueError, match="missing TileLang"):
+        convert()
+    del records[1]["tilelang"]
+    with pytest.raises(ValueError, match="incompatible benchmark"):
+        convert()
