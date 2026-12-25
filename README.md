@@ -6,6 +6,8 @@
 
 ```text
 ascendkernel/
+├── raw_torch/    # PyTorch eager 基线
+├── torch_npu/    # 显式调用 Ascend 原生算子
 ├── triton/       # Triton kernels
 ├── tilelang/     # TileLang kernels
 ├── catlass/      # CATLASS kernels and Python bindings
@@ -46,6 +48,49 @@ python -m ascendkernel.cli doctor
 
 ## 已实现算子
 
+### Raw PyTorch 基线
+
+[LLM 算子清单与实施计划](docs/developer_reference/llm_operator_inventory.md) 对照分享原文的 19 类算子、61 个融合条目及仓库已有入口。[阶段 1B](docs/developer_reference/raw_torch_extended.md) 覆盖矩阵和向量、稀疏与递推注意力、量化、缓存、采样、专家、训练目标与优化器。单设备共有 218 个可复现场景，另有 18 个 torch.distributed 场景。
+
+```python
+import torch
+
+from ascendkernel import raw_torch
+
+states = torch.randn(17, 67)
+normalized = raw_torch.rms_norm(states, torch.ones(67))
+packed = raw_torch.gemm(normalized, torch.randn(67, 128))
+output = raw_torch.swiglu(packed)
+```
+
+```bash
+python -m pytest -q tests/test_raw_torch.py tests/test_raw_extended.py
+python -m benchmarks.raw_torch --device cpu --profile boundary
+python -m benchmarks.raw_torch --device npu --profile standard --dtype bfloat16
+python -m benchmarks.raw_torch --device npu --suite quantization --operator nvfp4
+torchrun --standalone --nproc-per-node=2 -m benchmarks.raw_torch --device npu --suite distributed
+```
+
+### torch-npu 原生算子
+
+[阶段 2 接口与实测](docs/developer_reference/torch_npu.md) 对照 29 个接口族，列出直接调用、组合实现和芯片限制。同一份 NPU 输入分别与 CPU 参考比对，通过后记录延迟、显存增量和相对 raw 的误差。以下命令在按 [AGENTS.md](AGENTS.md) 取得分配并获准启动后执行。
+
+```bash
+python -m pytest -q tests/test_torch_npu.py
+python -m benchmarks.torch_npu --dtype bfloat16 --profile standard --output pairs.jsonl
+torchrun --standalone --nproc-per-node=2 -m pytest -q tests/test_torch_npu_distributed.py
+torchrun --standalone --nproc-per-node=2 -m benchmarks.torch_npu --suite distributed --output hccl.jsonl
+```
+
+### Triton-Ascend
+
+[LLM 阶段 3 三方对比](docs/developer_reference/triton_ascend.md) 复用阶段 2 的全部 76 个配对场景，新增跨步 BMM、分块注意力反向、直接分页及稀疏读取、动态量化和专家路由等实现。本地导出的明细包含两种形状、实际 Triton 分块、三方延迟及误差。取得资源和当次启动许可后，在 CANN 9.1 容器的仓库根目录运行单项对比。
+
+```bash
+export CC="$PWD/scripts/triton_cxx20_compiler.sh" TRITON_CACHE_DIR="$PWD/.triton-agent"
+OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python -m benchmarks.torch_npu --triton --operator paged_decode --dtype bfloat16
+```
+
 Triton-Ascend 后端提供矩阵计算、Attention、归一化、激活函数、RoPE、Loss、MoE 和 Causal Conv1D 算子，公开训练接口均支持自动微分。阶段二新增 LayerNorm、Softmax、Gated/Dropout RMSNorm、CrossEntropy、词表分块 FLCE、MoE 重排、Causal Conv1D，以及 GEMM、Grouped GEMM、FlashAttention 的反向：
 
 ```python
@@ -69,6 +114,17 @@ normalized.sum().backward()
 
 输入契约、昇腾官方文档、DeepSeek 开源实现链接及测试方法见[核心算子参考](docs/developer_reference/operator_references.md)。训练与推理基础设施的可移植算子清单和实施顺序见[算子移植规划](docs/developer_reference/portable_operator_roadmap.md)。阶段一、二、四的实现证据、验收标准和未覆盖项见[交付记录](docs/developer_reference/stage_four_delivery.md)。
 
+### TileLang-Ascend
+
+[阶段 4 四方对比](docs/developer_reference/tilelang_ascend.md) 在相同输入上测量 raw PyTorch、torch-npu、Triton-Ascend 和 TileLang-Ascend。共 72 个单卡及 4 个双卡场景。本地导出的明细包含延迟、精度、分块、编译信息及显存峰值增量。注意力、量化和 MoE 等场景含组合步骤，文档中列出各自的边界。
+
+在按项目规则获得资源和当次启动许可、按阶段 4 文档准备好离线环境后，可在容器内运行单项对比。
+
+```bash
+export CC="$PWD/scripts/triton_cxx20_compiler.sh" TRITON_CACHE_DIR="$PWD/.triton-agent"
+OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu --tilelang --operator rms_norm --dtype bfloat16
+```
+
 ## Ascend 910C 训练推理统一接口
 
 `ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
@@ -80,7 +136,9 @@ from ascendkernel.api.dsa import lightning_indexer_sparse_mla
 output = gemm(input_npu, weight_npu, backend="native", strict=True)
 packed = grouped_gemm(input_npu, expert_weights, group_sizes, backend="native")
 per_expert = k_grouped_gemm(input_npu, padded_weights, k_group_sizes, backend="native")
-masked = masked_grouped_gemm(padded_input_npu, expert_weights, valid_rows, backend="native")
+masked = masked_grouped_gemm(
+    padded_input_npu, expert_weights, valid_rows, backend="native"
+)
 ```
 
 - Dense/M-grouped/K-grouped/Masked GEMM 均提供 BF16 Forward、dX、dW。K-grouped 权重采用 `[experts,max_K,N]` Padded 布局，仅前 `K_e` 行有效，dW 在 `K_e` 后补零；Masked GMM 的无效行不影响输出和梯度。
