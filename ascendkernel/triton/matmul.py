@@ -19,7 +19,9 @@ else:
     IMPORT_ERROR = None
 
 
-SUPPORTED_DTYPES = ("float16", "bfloat16", "float32")
+SUPPORTED_DTYPES = (
+    (torch.float16, torch.bfloat16, torch.float32) if torch is not None else ()
+)
 
 
 def require_backend() -> None:
@@ -32,14 +34,11 @@ def require_backend() -> None:
 def validate_matmul_inputs(left: torch.Tensor, right: torch.Tensor) -> None:
     if left.ndim != 2 or right.ndim != 2:
         raise ValueError("left and right must both be 2D tensors")
-    if left.shape[1] != right.shape[0]:
+    if left.size(1) != right.size(0):
         raise ValueError("left.shape[1] must equal right.shape[0]")
-    if min(left.shape[0], left.shape[1], right.shape[1]) == 0:
+    if not left.numel() or not right.numel():
         raise ValueError("matrix dimensions must be non-empty")
-    if (
-        left.dtype != right.dtype
-        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
-    ):
+    if left.dtype != right.dtype or left.dtype not in SUPPORTED_DTYPES:
         raise ValueError(
             "inputs must have the same dtype: float16, bfloat16, or float32"
         )
@@ -332,10 +331,7 @@ def grouped_gemm_forward(
         raise ValueError("group_row_counts must be 1D with one entry per group")
     if group_row_counts.dtype != torch.int64:
         raise ValueError("group_row_counts must have dtype int64")
-    if (
-        left.dtype != right.dtype
-        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
-    ):
+    if left.dtype != right.dtype or left.dtype not in SUPPORTED_DTYPES:
         raise ValueError(
             "left and right must share float16, bfloat16, or float32 dtype"
         )
@@ -515,10 +511,7 @@ def grouped_gemm(
         raise ValueError("group_row_counts must be 1D with one entry per group")
     if group_row_counts.dtype != torch.int64:
         raise ValueError("group_row_counts must have dtype int64")
-    if (
-        left.dtype != right.dtype
-        or str(left.dtype).split(".")[-1] not in SUPPORTED_DTYPES
-    ):
+    if left.dtype != right.dtype or left.dtype not in SUPPORTED_DTYPES:
         raise ValueError(
             "left and right must share float16, bfloat16, or float32 dtype"
         )

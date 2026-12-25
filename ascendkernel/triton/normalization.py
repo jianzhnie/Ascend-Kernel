@@ -17,7 +17,9 @@ else:
     IMPORT_ERROR = None
 
 
-SUPPORTED_DTYPES = ("float16", "bfloat16", "float32")
+SUPPORTED_DTYPES = (
+    (torch.float16, torch.bfloat16, torch.float32) if torch is not None else ()
+)
 
 
 def require_backend() -> None:
@@ -30,7 +32,7 @@ def require_backend() -> None:
 def validate_vector_input(hidden_states: torch.Tensor) -> None:
     if hidden_states.ndim < 1 or hidden_states.numel() == 0:
         raise ValueError("input must have at least one non-empty dimension")
-    if str(hidden_states.dtype).split(".")[-1] not in SUPPORTED_DTYPES:
+    if hidden_states.dtype not in SUPPORTED_DTYPES:
         raise ValueError("input dtype must be float16, bfloat16, or float32")
     if hidden_states.device.type != "npu":
         raise ValueError("input must be on an Ascend NPU")
@@ -39,7 +41,7 @@ def validate_vector_input(hidden_states: torch.Tensor) -> None:
 
 
 def validate_weight(weight: torch.Tensor, hidden_states: torch.Tensor) -> None:
-    if weight.ndim != 1 or weight.shape[0] != hidden_states.shape[-1]:
+    if weight.ndim != 1 or weight.size(0) != hidden_states.size(-1):
         raise ValueError("weight must be 1D and match the input's last dimension")
     if weight.dtype != hidden_states.dtype:
         raise ValueError("weight and input must have the same dtype")
@@ -84,6 +86,17 @@ if triton is not None:
         )
         if SAVE_RMS:
             tl.store(reciprocal_pointer + row_indices, reciprocal_rms, mask=row_mask)
+
+    @triton.jit
+    def aligned_rms_norm_kernel(
+        states, weight, output, epsilon: tl.constexpr, BLOCK_SIZE: tl.constexpr
+    ):
+        columns = tl.arange(0, BLOCK_SIZE)
+        offsets = tl.program_id(0) * BLOCK_SIZE + columns
+        values = tl.load(states + offsets).to(tl.float32)
+        factors = tl.load(weight + columns).to(tl.float32)
+        inverse = tl.rsqrt(tl.sum(values * values, axis=0) / BLOCK_SIZE + epsilon)
+        tl.store(output + offsets, values * inverse * factors)
 
     @triton.jit
     def wide_rms_norm_kernel(
@@ -414,9 +427,15 @@ def rms_norm(
         return RMSNormFunction.apply(hidden_states, weight, epsilon)
     width = hidden_states.size(-1)
     rows = hidden_states.numel() // width
-    block_width = triton.next_power_of_2(width)
-    block_rows = max(1, min(8, 8192 // block_width))
     output = torch.empty_like(hidden_states)
+    if width == 4096:
+        launch(
+            aligned_rms_norm_kernel,
+            (rows, 1, 1),
+            (hidden_states, weight, output),
+            (epsilon, width),
+        )
+        return output
     if width > 4096:
         launch(
             wide_rms_norm_kernel,
@@ -425,6 +444,8 @@ def rms_norm(
             (width, epsilon, 4096),
         )
         return output
+    block_width = triton.next_power_of_2(width)
+    block_rows = max(1, min(8, 8192 // block_width))
     launch(
         rms_norm_kernel,
         (triton.cdiv(rows, block_rows), 1, 1),
