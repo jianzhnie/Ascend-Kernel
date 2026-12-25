@@ -2,6 +2,8 @@
 
 Read [.agent/skills/code-review/coding-style.md](.agent/skills/code-review/coding-style.md) before changing code. The repository develops Triton, TileLang, and CATLASS kernels for Ascend NPUs; correctness and reproducible performance measurements take priority over abstraction.
 
+For kernel optimization design, performance analysis, or rewrite review, see [AI Infra optimization](.agent/skills/ai-infra-optimization/SKILL.md) for algebraic checks, Ascend scheduling tradeoffs, and measurement examples.
+
 For every kernel change:
 
 - Preserve or update the public shape, dtype, layout, and in-place behavior contract.

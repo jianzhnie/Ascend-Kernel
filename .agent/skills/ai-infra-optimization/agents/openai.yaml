@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI Infra 算子优化"
+  short_description: "从可验证的代数重排推导昇腾算子的分块、布局、融合和通信方案"
+  default_prompt: "请用 $ai-infra-optimization 分析当前算子的瓶颈，推导可行重排，设计精度对照和性能实验。"
