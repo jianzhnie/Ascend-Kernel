@@ -11,7 +11,7 @@ from statistics import median
 
 import torch
 
-from benchmarks.llm_tuning import PROJECTIONS, workloads
+from benchmarks.llm_tuning import PROJECTIONS, check_gemm_host, workloads
 from benchmarks.raw_torch import DTYPES
 from validation.benchmark import BenchmarkOperation, measure_latency
 from validation.raw_examples import Examples
@@ -26,10 +26,25 @@ MODULES = {
 }
 
 
+def submit_group(operation: BenchmarkOperation, count: int) -> torch.Tensor:
+    """Submit independent calls with a single synchronization in measure_latency."""
+    for _ in range(count - 1):
+        operation()
+    return operation()
+
+
 def paired_latency(
-    calls: list[BenchmarkOperation], pairs: int, warmup: int, iterations: int
-) -> dict:
+    calls: list[BenchmarkOperation],
+    pairs: int,
+    warmup: int,
+    iterations: int,
+    calls_per_sample: int = 1,
+) -> dict[str, float | int]:
     """Alternate which revision goes first and compare matching quantiles."""
+    if calls_per_sample < 1:
+        raise ValueError("calls per sample must be positive")
+    if calls_per_sample > 1:
+        calls = [partial(submit_group, call, calls_per_sample) for call in calls]
     timings = ([], [])
     for index in range(pairs):
         for revision in (0, 1) if index % 2 == 0 else (1, 0):
@@ -39,13 +54,16 @@ def paired_latency(
     row = {}
     for percentile in ("p50", "p95"):
         field = f"{percentile}_microseconds"
-        before = [getattr(t, field) for t in timings[0]]
-        after = [getattr(t, field) for t in timings[1]]
+        before = [getattr(t, field) / calls_per_sample for t in timings[0]]
+        after = [getattr(t, field) / calls_per_sample for t in timings[1]]
         for revision, times in (("before", before), ("after", after)):
             row[f"{revision}_{percentile}_us"] = round(median(times), 4)
             for index, time in enumerate(times, 1):
                 row[f"{revision}_{percentile}_{index}_us"] = round(time, 4)
         row[f"{percentile}_speedup"] = round(median(before) / median(after), 6)
+        row[f"{percentile}_paired_delta_us"] = round(
+            median(new - old for old, new in zip(before, after, strict=True)), 4
+        )
         row[f"{percentile}_wins"] = sum(
             new < old for old, new in zip(before, after, strict=True)
         )
@@ -65,16 +83,27 @@ def main() -> None:
     )
     parser.add_argument("--dtype", nargs="+", choices=DTYPES, default=list(DTYPES))
     parser.add_argument("--pairs", type=int, default=8)
+    parser.add_argument(
+        "--calls-per-sample",
+        type=int,
+        default=1,
+        help="Synchronize once per group and report amortized microseconds per call",
+    )
+    parser.add_argument("--require-gemm-host", action="store_true")
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--iterations", type=int, default=300)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
     if args.pairs < 2 or args.pairs % 2 or args.warmup < 1 or args.iterations < 3:
         parser.error("require even pairs, at least one warmup and three measurements")
+    if args.calls_per_sample < 1:
+        parser.error("calls per sample must be positive")
     if args.baseline_package == "ascendkernel":
         parser.error("use a distinct package name for the old revision")
     device = torch.device("npu", 0)
     torch.npu.set_device(device)
+    if args.require_gemm_host:
+        check_gemm_host()
     operators = {
         name: tuple(
             import_module(f"{package}.{module}").gemm
@@ -114,12 +143,18 @@ def main() -> None:
                         "warmup": args.warmup,
                         "iterations": args.iterations,
                         "pairs": args.pairs,
+                        "calls_per_sample": args.calls_per_sample,
+                        "require_gemm_host": args.require_gemm_host,
                         "before_cpu_relative_l2": format(
                             accuracy[0].relative_l2, ".9g"
                         ),
                         "after_cpu_relative_l2": format(accuracy[1].relative_l2, ".9g"),
                         **paired_latency(
-                            calls, args.pairs, args.warmup, args.iterations
+                            calls,
+                            args.pairs,
+                            args.warmup,
+                            args.iterations,
+                            args.calls_per_sample,
                         ),
                     }
                     if writer is None:

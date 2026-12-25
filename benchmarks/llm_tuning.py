@@ -8,6 +8,7 @@ import platform
 from collections.abc import Iterator
 from dataclasses import asdict, replace
 from functools import partial
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 
@@ -141,6 +142,13 @@ def workloads(examples: Examples, profile: str) -> Iterator[Pair]:
     )
 
 
+def check_gemm_host() -> None:
+    """Reject accidental measurements of the portable path on an unsupported stack."""
+    module = import_module("ascendkernel.llm.host")
+    if module.gemm_host() is None:
+        raise RuntimeError("requested GEMM host extension is unavailable")
+
+
 @torch.no_grad()
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -151,6 +159,11 @@ def main() -> None:
     parser.add_argument("--warmup", type=int, default=20)
     parser.add_argument("--iterations", type=int, default=100)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument(
+        "--require-gemm-host",
+        action="store_true",
+        help="Load the optional NPU host extension before warmup or fail",
+    )
     parser.add_argument("--dtype", choices=DTYPES, nargs="+")
     parser.add_argument(
         "--profile",
@@ -194,8 +207,12 @@ def main() -> None:
         parser.error("use distinct output and reference paths")
     device = torch.device("npu", 0)
     torch.npu.set_device(device)
+    if options.require_gemm_host:
+        check_gemm_host()
     metadata = dict(
         mode="eager",
+        require_gemm_host=options.require_gemm_host,
+        cpu_affinity=sorted(os.sched_getaffinity(0)),
         device_name=torch.npu.get_device_name(0),
         host=platform.node(),
         torch=torch.__version__,

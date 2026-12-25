@@ -267,6 +267,7 @@ def test_paired_tuning_summary(tmp_path):
         path.write_text(json.dumps(record))
     for key, value in (
         ("host", "different"),
+        ("cpu_affinity", [2, 3]),
         ("input_hashes", ["b" * 64]),
         ("profile", "boundary"),
     ):

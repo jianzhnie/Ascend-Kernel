@@ -52,7 +52,9 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                     raise ValueError("expected single-device inference")
                 if len(record["input_hashes"]) != len(record["inputs"]):
                     raise ValueError("missing input signatures")
-                environment = tuple(record[field] for field in ENVIRONMENT)
+                environment = tuple(record[field] for field in ENVIRONMENT) + (
+                    record.get("cpu_affinity"),
+                )
                 unavailable = record.get("triton_unavailable")
                 if unavailable is not None and not (
                     path in before
