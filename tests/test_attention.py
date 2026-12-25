@@ -116,14 +116,15 @@ def test_flash_attention_forward_and_backward(
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
-def test_empty_and_late_masked_tiles(dtype: torch.dtype) -> None:
+@pytest.mark.parametrize("query_length", [7, 31, 32])
+def test_empty_and_late_masked_tiles(dtype: torch.dtype, query_length: int) -> None:
     """A fully hidden first tile must not poison later keys or any gradients."""
     generator = torch.Generator().manual_seed(319)
     host = [
         torch.randn(shape, generator=generator, dtype=dtype)
-        for shape in ((1, 7, 4, 18), (1, 73, 2, 18), (1, 73, 2, 21))
+        for shape in ((1, query_length, 4, 18), (1, 73, 2, 18), (1, 73, 2, 21))
     ]
-    keep = torch.zeros((1, 7, 73), dtype=torch.bool)
+    keep = torch.zeros((1, query_length, 73), dtype=torch.bool)
     keep[:, 1:, 64:] = True
     keep[:, 3, :10] = True
     device_inputs = [t.to("npu").requires_grad_() for t in host]
@@ -141,6 +142,9 @@ def test_empty_and_late_masked_tiles(dtype: torch.dtype) -> None:
     targets = torch.autograd.grad(expected, cpu_inputs, upstream.double())
     torch.npu.synchronize()
     assert actual[0, 0].cpu().count_nonzero() == 0
+    assert gradients[0][0, 0].cpu().count_nonzero() == 0
+    for gradient in gradients[1:]:
+        assert gradient.cpu()[:, 10:64].count_nonzero() == 0
     for result, reference in zip(
         (actual, *gradients), (expected, *targets), strict=True
     ):

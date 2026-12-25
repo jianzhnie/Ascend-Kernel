@@ -57,54 +57,94 @@ if triton is not None:
         groups: tl.constexpr = query_heads // key_heads
         for group in range(groups):
             query_head = key_head * groups + group
-            for start in range(0, query_length, BLOCK_QUERIES):
-                queries = start + tl.arange(0, BLOCK_QUERIES)
-                query_rows = (batch * query_length + queries) * query_heads + query_head
-                query = tl.load(
-                    query_pointer
-                    + query_rows[:, None] * head_width
-                    + features[None, :],
-                    mask=(queries[:, None] < query_length)
-                    & (features[None, :] < head_width),
-                    other=0.0,
-                )
-                gradient = tl.load(
-                    gradient_pointer
-                    + query_rows[:, None] * value_width
-                    + values[None, :],
-                    mask=(queries[:, None] < query_length)
-                    & (values[None, :] < value_width),
-                    other=0.0,
-                )
-                statistics = (batch * query_heads + query_head) * query_length + queries
-                normalizer = tl.load(
-                    normalizer_pointer + statistics,
-                    mask=queries < query_length,
-                    other=0.0,
-                )
-                delta = tl.load(
-                    delta_pointer + statistics, mask=queries < query_length, other=0.0
-                )
-                scores = tl.dot(key, tl.trans(query)) * scale
-                valid = (keys[:, None] < key_length) & (queries[None, :] < query_length)
-                if HAS_MASK:
-                    offsets = (
-                        batch * query_length + queries[None, :]
-                    ) * key_length + keys[:, None]
-                    valid = valid & tl.load(
-                        mask_pointer + offsets, mask=valid, other=0
+            # Masked Cube tiles with short queries can produce nonfinite dK on Ascend.
+            if BLOCK_QUERIES == 1:
+                for index in range(query_length):
+                    row = (batch * query_length + index) * query_heads + query_head
+                    q = tl.load(
+                        query_pointer + row * head_width + features,
+                        mask=features < head_width,
+                        other=0.0,
+                    ).to(tl.float32)
+                    dy = tl.load(
+                        gradient_pointer + row * value_width + values,
+                        mask=values < value_width,
+                        other=0.0,
+                    ).to(tl.float32)
+                    stat = (batch * query_heads + query_head) * query_length + index
+                    lse = tl.load(normalizer_pointer + stat)
+                    bias = tl.load(delta_pointer + stat)
+                    mask_index = (batch * query_length + index) * key_length + keys
+                    keep = tl.load(
+                        mask_pointer + mask_index, mask=keys < key_length, other=0
                     ).to(tl.int1)
-                if CAUSAL:
-                    valid = valid & (
-                        keys[:, None] <= queries[None, :] + key_length - query_length
+                    if CAUSAL:
+                        keep = keep & (keys <= index + key_length - query_length)
+                    logits = tl.sum(key * q[None, :], axis=1) * scale
+                    prob = tl.where(keep, tl.exp(logits - lse), 0.0)
+                    slope = tl.sum(value * dy[None, :], axis=1) - bias
+                    key_gradient += (prob * slope * scale)[:, None] * q[None, :]
+                    value_gradient += prob[:, None] * dy[None, :]
+            else:
+                for start in range(0, query_length, BLOCK_QUERIES):
+                    queries = start + tl.arange(0, BLOCK_QUERIES)
+                    query_rows = (
+                        batch * query_length + queries
+                    ) * query_heads + query_head
+                    query = tl.load(
+                        query_pointer
+                        + query_rows[:, None] * head_width
+                        + features[None, :],
+                        mask=(queries[:, None] < query_length)
+                        & (features[None, :] < head_width),
+                        other=0.0,
                     )
-                probability = tl.where(valid, tl.exp(scores - normalizer[None, :]), 0.0)
-                derivative = tl.dot(value, tl.trans(gradient))
-                weighted = probability * (derivative - delta[None, :]) * scale
-                key_gradient = tl.dot(weighted.to(query.dtype), query, key_gradient)
-                value_gradient = tl.dot(
-                    probability.to(gradient.dtype), gradient, value_gradient
-                )
+                    gradient = tl.load(
+                        gradient_pointer
+                        + query_rows[:, None] * value_width
+                        + values[None, :],
+                        mask=(queries[:, None] < query_length)
+                        & (values[None, :] < value_width),
+                        other=0.0,
+                    )
+                    statistics = (
+                        batch * query_heads + query_head
+                    ) * query_length + queries
+                    normalizer = tl.load(
+                        normalizer_pointer + statistics,
+                        mask=queries < query_length,
+                        other=0.0,
+                    )
+                    delta = tl.load(
+                        delta_pointer + statistics,
+                        mask=queries < query_length,
+                        other=0.0,
+                    )
+                    scores = tl.dot(key, tl.trans(query)) * scale
+                    valid = (keys[:, None] < key_length) & (
+                        queries[None, :] < query_length
+                    )
+                    if HAS_MASK:
+                        offsets = (
+                            batch * query_length + queries[None, :]
+                        ) * key_length + keys[:, None]
+                        valid = valid & tl.load(
+                            mask_pointer + offsets, mask=valid, other=0
+                        ).to(tl.int1)
+                    if CAUSAL:
+                        valid = valid & (
+                            keys[:, None]
+                            <= queries[None, :] + key_length - query_length
+                        )
+                    probability = tl.where(
+                        valid, tl.exp(scores - normalizer[None, :]), 0.0
+                    )
+                    derivative = tl.dot(value, tl.trans(gradient))
+                    weighted = probability * (derivative - delta[None, :]) * scale
+                    key_gradient = tl.dot(weighted.to(query.dtype), query, key_gradient)
+                    value_gradient = tl.dot(
+                        probability.to(gradient.dtype), gradient, value_gradient
+                    )
         tl.store(key_gradient_pointer + key_offsets, key_gradient, mask=valid_key)
         tl.store(
             value_gradient_pointer + value_offsets, value_gradient, mask=valid_value
@@ -146,7 +186,7 @@ def key_value_gradients(
         scale,
         is_causal,
         attention_mask is not None,
-        BLOCK_QUERIES=32,
+        BLOCK_QUERIES=1 if attention_mask is not None and query.size(1) <= 32 else 32,
         BLOCK_KEYS=32,
         BLOCK_HEAD=max(16, triton.next_power_of_2(key.size(3))),
         BLOCK_VALUE=max(16, triton.next_power_of_2(value.size(3))),

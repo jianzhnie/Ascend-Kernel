@@ -386,7 +386,9 @@ def grouped_gemm_weight_backward(
         BLOCK_ROWS=32,
         BLOCK_COLUMNS=64,
     )
-    return grad_weight * (group_row_counts.to(left.device) != 0).view(-1, 1, 1)
+    # A zero-trip Cube loop can leave nonfinite data that multiplying by zero preserves.
+    empty = (group_row_counts.to(left.device) == 0).view(-1, 1, 1)
+    return grad_weight.masked_fill_(empty, 0.0)
 
 
 if triton is not None:

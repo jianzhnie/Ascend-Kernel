@@ -80,6 +80,7 @@ def check_grouped_gemm(
     )
     if device.type == "npu":
         torch.npu.synchronize()
+    assert weight_gradient.cpu()[sizes == 0].count_nonzero() == 0
 
 
 @pytest.mark.parametrize(
