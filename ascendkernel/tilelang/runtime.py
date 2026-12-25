@@ -15,6 +15,7 @@ from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import ModuleType
 from typing import Protocol
 
 from ascendkernel.llm.matmul import Projection
@@ -195,22 +196,28 @@ class Launcher:
         if self.arity != 3 or len(sizes) != 3:
             raise ValueError("expected three matrices and three symbolic dimensions")
         first, second, third = sizes
+        entry = ctypes.cast(self.dispatch, ctypes.c_void_p).value
 
         def project(
-            left_address: int, right_address: int, output_address: int, stream: int
-        ) -> None:
-            self.dispatch(
-                left_address,
-                right_address,
-                output_address,
-                first,
-                second,
-                third,
-                stream,
-            )
+            left: torch.Tensor, right: torch.Tensor, host: ModuleType | None
+        ) -> torch.Tensor:
+            if host is not None:
+                output = host.tilelang(left, right, entry, first, second, third)
+            else:
+                output = left.new_empty((rows, columns))
+                self.dispatch(
+                    left.data_ptr(),
+                    right.data_ptr(),
+                    output.data_ptr(),
+                    first,
+                    second,
+                    third,
+                    raw_stream(left.device.index),
+                )
             launches = recording.get()
             if launches is not None:
                 launches.append(self.launch)
+            return output
 
         return project
 

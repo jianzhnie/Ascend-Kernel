@@ -36,6 +36,7 @@ ascend-kernel = "ascendkernel.cli:main"
 Homepage = "https://github.com/jianzhnie/AscendKernel"
 
 [tool.setuptools.package-data]
+"ascendkernel.llm" = ["host.cpp"]
 "ascendkernel.ascendc" = ["*.cpp", "*.h"]
 "ascendkernel.tilelang" = ["*.h"]
 

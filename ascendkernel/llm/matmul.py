@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from types import ModuleType
 from typing import Protocol
 
-from ascendkernel.llm.runtime import Program, device_guard, raw_stream, torch, validate
+from ascendkernel.llm.host import host_projection
+from ascendkernel.llm.runtime import DTYPE_NAMES, Program, device_guard, torch, validate
 
 
 def product(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
@@ -77,6 +79,14 @@ def bmm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tens
 
 def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Multiply [M,K] by [K,N] in FP32 on Cube, returning a fresh input-dtype tensor."""
+    prepared = host_projection(left, right)
+    if prepared is not None:
+        host, rows, columns, depth = prepared
+        if depth <= 65535 and 1 < columns <= 65535:
+            launch = projection(
+                program, DTYPE_NAMES[left.dtype], rows, columns, depth, False
+            )
+            return launch(left, right, host)
     if left.ndim != 2 or right.ndim != 2:
         raise ValueError("expected two matrices")
     if torch.is_grad_enabled() and (left.requires_grad or right.requires_grad):
@@ -93,22 +103,14 @@ def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Ten
     if transpose:
         right = right.mT
     left, right = left.contiguous(), right.contiguous()
-    output = left.new_empty((rows, columns))
-    device = left.device
-    with device_guard(device):
-        launch(
-            left.data_ptr(),
-            right.data_ptr(),
-            output.data_ptr(),
-            raw_stream(device.index),
-        )
-    return output
+    with device_guard(left.device):
+        return launch(left, right, None)
 
 
 class Projection(Protocol):
     def __call__(
-        self, left_address: int, right_address: int, output_address: int, stream: int
-    ) -> None: ...
+        self, left: torch.Tensor, right: torch.Tensor, host: ModuleType | None
+    ) -> torch.Tensor: ...
 
 
 @lru_cache(maxsize=256)

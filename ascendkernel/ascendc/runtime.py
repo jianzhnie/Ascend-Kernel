@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from functools import cache, lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 
 from ascendkernel.llm.matmul import Projection
 from ascendkernel.llm.runtime import device_guard, raw_stream, torch
@@ -225,6 +226,7 @@ def program(name: str, *parameters):
     if name == "projection":
         dtype, tile_rows, transpose = parameters[:3]
         dispatch = lib.launch_cube
+        entry = ctypes.cast(dispatch, ctypes.c_void_p).value
 
         def bind_projection(rows: int, columns: int, depth: int) -> Projection:
             if max(rows * depth, depth * columns, rows * columns) >= 2**32:
@@ -234,28 +236,35 @@ def program(name: str, *parameters):
             )
 
             def project(
-                left_address: int, right_address: int, output_address: int, stream: int
-            ) -> None:
-                status = dispatch(
-                    stream,
-                    launch.blocks,
-                    left_address,
-                    right_address,
-                    output_address,
-                    1,
-                    rows,
-                    columns,
-                    depth,
-                    code,
-                    tile_rows,
-                )
-                if status:
-                    raise RuntimeError(
-                        f"Ascend C cube_product launch failed with ACL error {status}"
+                left: torch.Tensor, right: torch.Tensor, host: ModuleType | None
+            ) -> torch.Tensor:
+                if host is not None:
+                    output = host.cube(
+                        left, right, entry, launch.blocks, code, tile_rows
                     )
+                else:
+                    output = left.new_empty((rows, columns))
+                    status = dispatch(
+                        raw_stream(left.device.index),
+                        launch.blocks,
+                        left.data_ptr(),
+                        right.data_ptr(),
+                        output.data_ptr(),
+                        1,
+                        rows,
+                        columns,
+                        depth,
+                        code,
+                        tile_rows,
+                    )
+                    if status:
+                        raise RuntimeError(
+                            f"Ascend C cube_product failed with ACL error {status}"
+                        )
                 launches = recording.get()
                 if launches is not None:
                     launches.append(launch)
+                return output
 
             return project
 
