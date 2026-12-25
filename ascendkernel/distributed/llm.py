@@ -27,16 +27,37 @@ class Gate(Protocol):
     def __call__(self, states: torch.Tensor, /) -> torch.Tensor: ...
 
 
+if torch is not None:
+
+    class Collective(torch.autograd.Function):
+        """Apply the adjoint collective to the upstream gradient of each rank."""
+
+        @staticmethod
+        def forward(context, values, operation, adjoint):
+            context.adjoint = adjoint
+            return operation(values)
+
+        @staticmethod
+        def backward(context, gradient):
+            return context.adjoint(gradient), None, None
+
+
+def communicate(values, operation, adjoint):
+    if values.requires_grad and torch.is_grad_enabled():
+        return Collective.apply(values, operation, adjoint)
+    return operation(values)
+
+
 def collective_gemm(
     states: torch.Tensor, weight: torch.Tensor, *, operation: str, gemm: Projection
 ) -> torch.Tensor:
     """Return a fresh matrix with the requested sum, gather or row shard."""
     if operation == "all_gather_gemm":
-        return gemm(all_gather(states), weight)
+        return gemm(communicate(states, all_gather, reduce_scatter), weight)
     if operation == "gemm_all_reduce":
-        return all_reduce(gemm(states, weight))
+        return communicate(gemm(states, weight), all_reduce, all_reduce)
     if operation == "gemm_reduce_scatter":
-        return reduce_scatter(gemm(states, weight))
+        return communicate(gemm(states, weight), reduce_scatter, all_gather)
     raise ValueError("unsupported collective ordering")
 
 
