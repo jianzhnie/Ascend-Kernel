@@ -132,6 +132,8 @@ def projection(
     if dtype == "float32":
         if depth >= 1024 and depth % 256 == 0:
             step = 256
+    elif tile_rows <= 64 and not transpose and depth >= 1024 and depth % 128:
+        step = 256
     elif tile_rows == 128 and depth % 512 == 0:
         step = 256
     # One large FP32 L1 panel feeds four pipelined 64-deep L0 operations.
