@@ -1,5 +1,7 @@
 # 第三轮 GEMM 与 RMSNorm 优化
 
+[第四轮 GEMM 实验](llm_tuning_round4.md)继续验证 FP32 权重布局、长 K 循环与启动开销，并按相反顺序复测。
+
 本轮从[第二轮结果](llm_tuning_round2.md)出发，基线版本为 `72240639457f89f34aa1f22a9fe4e7d450194a7b`，新版内核为 `64e862d` 和 `71b548f`，两边共用 `3e8f217` 的测量入口。同机重测 raw PyTorch、torch-npu、Triton-Ascend、TileLang-Ascend 和 Ascend C。参见[复现步骤](#复现)和[分析方法](../../.agent/skills/ai-infra-optimization/SKILL.md)。
 
 ## 问题与判据

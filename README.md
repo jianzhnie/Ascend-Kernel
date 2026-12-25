@@ -144,6 +144,8 @@ OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu 
 
 [第三轮 GEMM 与 RMSNorm 优化](docs/developer_reference/llm_tuning_round3.md) 跟踪 GEMM 与 raw PyTorch 的延迟差，并复测 4096 列 RMSNorm 的单行、整批和奇数行。第三轮五方明细给出 195 组配对结果、两轮 P50 和 P95、CPU FP64 误差与新旧输出差异。
 
+[第四轮 GEMM 优化](docs/developer_reference/llm_tuning_round4.md) 对照 FP32 权重直读、长 K 分块及启动成本。11 个形状、3 种类型、5 个后端的主实验和反序复测分别给出 165 条新旧配对记录。
+
 ## Ascend 910C 训练推理统一接口
 
 `ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
