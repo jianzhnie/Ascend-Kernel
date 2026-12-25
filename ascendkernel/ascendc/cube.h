@@ -135,22 +135,25 @@ __aicore__ inline void Product(GM_ADDR left, GM_ADDR right, GM_ADDR output,
 template <class T, bool direct = false>
 __aicore__ inline void SelectTile(GM_ADDR a, GM_ADDR b, GM_ADDR c, uint32_t batch,
                                   uint32_t m, uint32_t n, uint32_t k, uint32_t tileRows) {
-    if constexpr (sizeof(T) == 2) {
-        if (k >= 512 && k % 128 == 0) {
-            if (tileRows == 128) {
-                Product<T, float, 128, 128, 128, direct>(a, b, c, batch, m, n, k);
-            } else if (tileRows == 16) {
-                Product<T, float, 16, 64, 128, direct>(a, b, c, batch, m, n, k);
-            } else {
-                Product<T, float, 64, 64, 128, direct>(a, b, c, batch, m, n, k);
-            }
-            return;
-        }
-    }
     if (tileRows == 128) {
+        // Two 128-deep FP32 panels would exceed the 64 KiB L0 operand buffer.
+        if constexpr (sizeof(T) == 2) {
+            if (k >= 512) {
+                Product<T, float, 128, 128, 128, direct>(a, b, c, batch, m, n, k);
+                return;
+            }
+        }
         Product<T, float, 128, 128, 64, direct>(a, b, c, batch, m, n, k);
     } else if (tileRows == 16) {
-        Product<T, float, 16, 64, 64, direct>(a, b, c, batch, m, n, k);
+        if (k >= 512) {
+            Product<T, float, 16, 64, 128, direct>(a, b, c, batch, m, n, k);
+        } else {
+            Product<T, float, 16, 64, 64, direct>(a, b, c, batch, m, n, k);
+        }
+    } else if (tileRows == 32) {
+        Product<T, float, 32, 32, 128, direct>(a, b, c, batch, m, n, k);
+    } else if (k >= 512) {
+        Product<T, float, 64, 64, 128, direct>(a, b, c, batch, m, n, k);
     } else {
         Product<T, float, 64, 64, 32, direct>(a, b, c, batch, m, n, k);
     }

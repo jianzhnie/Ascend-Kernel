@@ -119,21 +119,26 @@ def projection(
     # Allow enough independent tiles to occupy 24 Cube cores.
     if rows <= 16:
         tile_rows = 16
+    elif rows <= 32 and columns <= 256 and depth <= 256:
+        tile_rows = 32
     elif rows * columns >= 24 * 128 * 128:
         tile_rows = 128
     else:
         tile_rows = 64
-    # Two complete L1 panels are required before increasing the pipeline step.
-    pipelined_step = 0
-    if depth % 128 == 0 and columns % max(64, tile_rows) == 0:
-        pipelined_step = 32 if tile_rows == 64 else 64
-        if depth % 256 == 0 and (
-            depth >= 512 or (tile_rows == 128 and dtype != "float32")
-        ):
-            pipelined_step = 128
-        if tile_rows == 128 and dtype != "float32" and depth % 512 == 0:
-            pipelined_step = 256
-    bind_shape = program("projection", dtype, tile_rows, transpose, pipelined_step)
+    # The last incomplete K panel needs zero fill outside the double buffer.
+    step = 128 if tile_rows == 32 or depth >= 256 else 64
+    if dtype == "float32":
+        if depth >= 1024 and depth % 256 == 0:
+            step = 256
+    elif tile_rows == 128 and depth % 512 == 0:
+        step = 256
+    # One large FP32 L1 panel feeds four pipelined 64-deep L0 operations.
+    single_panel = dtype == "float32" and tile_rows == 128 and step == 256
+    pipelined = depth >= 2 * step and not single_panel
+    has_tail = pipelined and depth % step != 0
+    bind_shape = program(
+        "projection", dtype, tile_rows, transpose, step, pipelined, has_tail
+    )
     return bind_shape(rows, columns, depth)
 
 

@@ -142,9 +142,11 @@ def cube_layout(
         code += 4
     elif code == 2 and not batched and not wide:
         code = 6
-    tile_columns = max(64, tile_rows)
+    tile_columns = 64 if tile_rows == 16 else tile_rows
     step = 32 if tile_rows == 64 else 64
-    if dtype in ("float16", "bfloat16") and depth >= 512 and depth % 128 == 0:
+    if tile_rows == 32 or (
+        dtype != "int8" and depth >= 512 and (tile_rows < 128 or dtype != "float32")
+    ):
         step = 128
     row_tiles = (rows + tile_rows - 1) // tile_rows
     column_tiles = (columns + tile_columns - 1) // tile_columns
@@ -221,7 +223,7 @@ def program(name: str, *parameters):
     """Select the device entry once per specialization, with no alternate backend."""
     lib, _ = library()
     if name == "projection":
-        dtype, tile_rows, transpose, _ = parameters
+        dtype, tile_rows, transpose = parameters[:3]
         dispatch = lib.launch_cube
 
         def bind_projection(rows: int, columns: int, depth: int) -> Projection:

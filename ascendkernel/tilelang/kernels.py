@@ -371,17 +371,21 @@ def packed_program(kind: str, dtype: str, valid: int, epsilon: float) -> Program
 
 @cache
 def projection_program(
-    dtype: str, tile_rows: int, transpose: bool, pipelined_step: int
+    dtype: str,
+    tile_rows: int,
+    transpose: bool,
+    step: int,
+    pipelined: bool,
+    has_tail: bool,
 ) -> Program:
     """Let the 2D copy lowering bound tail transfers in the original ND matrices."""
     _, T = backend()
     rows = T.symbolic("rows")
     columns = T.symbolic("columns")
     depth = T.symbolic("depth")
-    tile_columns = max(64, tile_rows)
-    # A partial K panel must finish clearing L1 before the copy starts.
-    step = pipelined_step or (32 if tile_rows == 64 else 64)
-    stages = 2 if pipelined_step else 0
+    tile_columns = 64 if tile_rows == 16 else tile_rows
+    stages = 2 if pipelined else 0
+    panels = depth // step if has_tail else T.ceildiv(depth, step)
     # Both operand slots must fit in their own 64 KiB L0 buffer.
     operand_depth = min(step, 64 if dtype == "float32" else 128)
     column_tiles = T.ceildiv(columns, tile_columns)
@@ -403,7 +407,7 @@ def projection_program(
             panel = T.alloc_L1((tile_rows, step), dtype)
             weights = T.alloc_L1(panel_shape, dtype)
             accumulator = T.alloc_L0C((tile_rows, tile_columns), "float32")
-            for i in T.Pipelined(T.ceildiv(depth, step), num_stages=stages):
+            for i in T.Pipelined(panels, num_stages=stages):
                 T.copy(left[row, i * step], panel)
                 if transpose:
                     T.copy(right[column, i * step], weights)
@@ -415,6 +419,23 @@ def projection_program(
                     accumulator,
                     transpose_B=transpose,
                     init=(i == 0),
+                    kL0Size=operand_depth,
+                )
+            if has_tail:
+                # The lowering only clears a partial tile at offset zero.
+                last_left = T.alloc_L1((tile_rows, step), dtype)
+                last_right = T.alloc_L1(panel_shape, dtype)
+                T.copy(left[row, panels * step], last_left)
+                if transpose:
+                    T.copy(right[column, panels * step], last_right)
+                else:
+                    T.copy(right[panels * step, column], last_right)
+                T.gemm_v0(
+                    last_left,
+                    last_right,
+                    accumulator,
+                    transpose_B=transpose,
+                    init=False,
                     kL0Size=operand_depth,
                 )
             T.copy(accumulator, result[row, column])
