@@ -64,7 +64,21 @@ def test_packed_inference(operations, dtype, width):
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
-@pytest.mark.parametrize("shape", [(17, 67, 67), (384, 128, 1024), (1, 32, 65536)])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        (1, 1, 1),
+        (1, 1024, 2048),
+        (8, 256, 512),
+        (16, 129, 65),
+        (17, 67, 67),
+        (33, 32, 128),
+        (64, 96, 64),
+        (384, 128, 1024),
+        (385, 257, 1025),
+        (1, 32, 65536),
+    ],
+)
 def test_gemm_inference(operations, dtype, shape):
     m, k, n = shape
     generator = torch.Generator().manual_seed(41)
@@ -83,3 +97,55 @@ def test_gemm_inference(operations, dtype, shape):
         assert error < max(torch.finfo(dtype).eps, 2e-5)
         assert torch.equal(a.cpu().flatten(), left[offset:])
         assert torch.equal(b.cpu(), right)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("width", [8192, 12288, 16384])
+def test_wide_rms(operations, dtype: torch.dtype, width: int) -> None:
+    generator = torch.Generator().manual_seed(81)
+    states = torch.randn(49, width, dtype=dtype, generator=generator)
+    weight = torch.randn(width, dtype=dtype, generator=generator)
+    states[0].zero_()
+    states[1, :-1].zero_()
+    states[1, -1] = 20
+    with torch.no_grad(), torch.npu.stream(torch.npu.Stream()):
+        inputs, scales = states.to("npu"), weight.to("npu")
+        result = operations["rms_norm"](inputs, scales, 1e-5)
+    torch.npu.synchronize()
+    expected = torch.nn.functional.rms_norm(
+        states.double(), (width,), weight.double(), eps=1e-5
+    )
+    assert result.shape == states.shape and result.is_contiguous()
+    assert result.dtype == dtype
+    error = (result.cpu().double() - expected).norm(dim=1)
+    limit = max(torch.finfo(dtype).eps, 2e-5) * expected.norm(dim=1)
+    assert (error <= limit).all()
+    assert torch.equal(inputs.cpu(), states)
+    assert torch.equal(scales.cpu(), weight)
+
+
+@pytest.mark.parametrize("backend", ["tilelang", "ascendc"])
+@pytest.mark.parametrize("shape", [(1, 1024, 2048), (17, 67, 67), (128, 256, 256)])
+def test_fp32_weight_updates(backend: str, shape: tuple[int, int, int]) -> None:
+    if backend == "tilelang" and find_spec("tilelang") is None:
+        pytest.skip("requires TileLang-Ascend")
+    if backend == "ascendc" and not shutil.which("bisheng"):
+        pytest.skip("requires CANN compiler")
+    gemm = (tilelang if backend == "tilelang" else ascendc)(torch.float32)["gemm"]
+    rows, depth, columns = shape
+    generator = torch.Generator().manual_seed(17)
+    states = torch.randn(rows, depth, generator=generator)
+    weight = torch.randn(depth, columns, generator=generator)
+    with torch.no_grad(), torch.npu.stream(torch.npu.Stream()):
+        left = states.to("npu")
+        right = weight.to("npu")
+        packed = right.mT.contiguous().mT
+        for delta in (0.0, 0.125):
+            right.add_(delta)
+            packed.add_(delta)
+            outputs = gemm(left, right), gemm(left, packed)
+            torch.npu.synchronize()
+            reference = states.double() @ (weight + delta).double()
+            for output in outputs:
+                error = (output.cpu().double() - reference).norm() / reference.norm()
+                assert error < 2e-5
