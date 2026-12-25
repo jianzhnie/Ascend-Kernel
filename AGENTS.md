@@ -21,3 +21,7 @@ pre-commit run --all-files
 ```
 
 Do not claim NPU validation when no Ascend device or backend is available. Report exactly which checks ran and which were unavailable. See [the contribution guide](docs/developer_reference/contribution_guide.md) for the development workflow.
+
+## 超节点管理
+
+每次启动或重试前，读取并遵守 `/home/fdd/workspace/superpod_managements/AGENTS.md`，执行同目录下的 `python3 -B cluster.py mode` 和 `python3 -B cluster.py scope`。管理时段、可用资源和操作流程以共享目录为准，不在项目中写死。查询失败时暂停启动。任务全部结束后按原流程主动释放。
