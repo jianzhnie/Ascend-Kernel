@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from benchmarks.gemm_process_report import read_runs, summarize
 from benchmarks.triton_report import export
 from benchmarks.tuning_report import paired_rows
 
@@ -361,3 +362,70 @@ def test_tuning_report_separates_weight_preparation(tmp_path):
     paths[-1].write_text(json.dumps(record))
     with pytest.raises(ValueError, match="prepared weight layout"):
         paired_rows(paths[:2], paths[2:])
+
+
+def test_process_dispersion_and_matching(tmp_path):
+    """A common timing shift should vanish in the gap to the same process's raw call."""
+    paths = [tmp_path / f"{index}.csv" for index in range(2)]
+    for index, path in enumerate(paths):
+        rows = []
+        for backend in ("raw", "native", "triton", "tilelang", "ascendc"):
+            row = dict(
+                profile="small",
+                dtype="bfloat16",
+                backend=backend,
+                host_id="test",
+                device_name="npu",
+                cpu_affinity="0 1",
+                seed=1,
+                warmup=1,
+                iterations=10,
+                pairs=4,
+                calls_per_sample=1,
+                require_gemm_host=True,
+                pid=index + 1,
+                input_hashes="left right",
+                before_cpu_relative_l2=0.001,
+                after_cpu_relative_l2=0.001,
+            )
+            for p, offset in [("p50", 0), ("p95", 5)]:
+                raw = 20 + index * 3 + offset
+                row[f"before_{p}_us"] = raw if backend == "raw" else raw + 6 - index
+                row[f"after_{p}_us"] = raw if backend == "raw" else raw + 2
+                row[f"{p}_wins"] = 0 if backend == "raw" else 2 + index
+            rows.append(row)
+        with path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    data = summarize(read_runs(paths))
+    assert len(data) == 10
+    result = next(
+        row
+        for row in data
+        if row["backend"] == "tilelang" and row["percentile"] == "p95"
+    )
+    assert result["pair_wins"] == 5
+    assert result["majority_wins_processes"] == 1
+    assert result["before_gap_range_us"] == 1
+    assert result["after_range_us"] == 3
+    assert result["after_gap_range_us"] == 0
+    assert result["after_gap_median_us"] == 2
+
+    with pytest.raises(ValueError, match="distinct process"):
+        read_runs([paths[0], paths[0]])
+    original = paths[1].read_text()
+    for field, value, reason in [
+        ("calls_per_sample", 16, "timing parameters"),
+        ("cpu_affinity", "2 3", "environment"),
+        ("input_hashes", "different", "inputs"),
+        ("after_p50_us", "nan", "latency"),
+    ]:
+        rows[-1][field] = value
+        with paths[1].open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        with pytest.raises(ValueError, match=reason):
+            summarize(read_runs(paths))
+        rows = list(csv.DictReader(original.splitlines()))

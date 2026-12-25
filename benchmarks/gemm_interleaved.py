@@ -3,6 +3,8 @@
 import argparse
 import csv
 import hashlib
+import os
+import platform
 from dataclasses import replace
 from functools import partial
 from importlib import import_module
@@ -111,6 +113,12 @@ def main() -> None:
         )
         for name, module in MODULES.items()
     }
+    environment = {
+        "pid": os.getpid(),
+        "host_id": hashlib.sha256(platform.node().encode()).hexdigest()[:16],
+        "device_name": torch.npu.get_device_name(0),
+        "cpu_affinity": " ".join(map(str, sorted(os.sched_getaffinity(0)))),
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="") as stream, torch.no_grad():
         writer = None
@@ -138,6 +146,7 @@ def main() -> None:
                         "profile": profile,
                         "dtype": dtype,
                         "backend": name,
+                        **environment,
                         "seed": args.seed,
                         "input_hashes": " ".join(hashes),
                         "warmup": args.warmup,
