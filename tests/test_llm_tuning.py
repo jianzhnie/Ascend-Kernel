@@ -2,12 +2,14 @@
 
 import shutil
 from importlib.util import find_spec
+from unittest.mock import patch
 
 import pytest
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("torch_npu")
 
+from ascendkernel.llm import host
 from validation.ascendc import candidates as ascendc
 from validation.tilelang_ascend import candidates as tilelang
 from validation.triton_ascend import candidates as triton
@@ -298,3 +300,110 @@ def test_gemm_last_panel(operations, dtype: torch.dtype, depth: int) -> None:
     assert product.dtype == dtype and product.is_contiguous()
     assert torch.equal(product.cpu().double(), expected)
     assert torch.count_nonzero(cleared.cpu()) == 0
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_gemm_submission_order(operations, dtype: torch.dtype) -> None:
+    """A queued GEMM must observe preceding writes and finish before its consumer."""
+    gemm = operations["gemm"]
+    generator = torch.Generator().manual_seed(67)
+    states = torch.randn(8, 256, dtype=dtype, generator=generator)
+    weights = torch.randn(256, 512, dtype=dtype, generator=generator)
+    results = []
+    for stream in (torch.npu.current_stream(), torch.npu.Stream()):
+        with torch.npu.stream(stream), torch.no_grad():
+            left = states.to("npu")
+            right = torch.nn.Parameter(weights.to("npu"))
+            first = gemm(left, right)
+            right.neg_()
+            second = gemm(left, right)
+            consumed = first - second
+            right.zero_()
+            cleared = gemm(left, right)
+            results.append((first, second, consumed, cleared))
+    torch.npu.synchronize()
+    reference = states.double() @ weights.double()
+    for first, second, consumed, cleared in results:
+        assert not first.requires_grad
+        assert len({item.data_ptr() for item in (first, second, cleared)}) == 3
+        for output, scale in ((first, 1), (second, -1), (consumed, 2)):
+            expected = reference * scale
+            error = (output.cpu().double() - expected).norm() / expected.norm()
+            assert error < max(torch.finfo(dtype).eps, 2e-5)
+        assert torch.count_nonzero(cleared.cpu()) == 0
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_gemm_host_fallback(operations, dtype: torch.dtype) -> None:
+    """Disabling the extension must preserve a cached projection and reject bad K."""
+    gemm = operations["gemm"]
+    with torch.no_grad():
+        left = torch.eye(16, device="npu", dtype=dtype)
+        right = torch.arange(64, device="npu", dtype=dtype).repeat(16, 1)
+        first = gemm(left, right)
+        with patch.object(host, "gemm_host", return_value=None):
+            portable = gemm(left, right)
+        with pytest.raises(ValueError):
+            gemm(left, right[:-1])
+        with pytest.raises(ValueError):
+            gemm(left, right.half())
+        with pytest.raises(ValueError):
+            gemm(left[:0], right)
+        again = gemm(left, right)
+    torch.npu.synchronize()
+    reference = right.cpu()
+    for result in (first, portable, again):
+        assert result.dtype == dtype
+        assert torch.equal(result.cpu(), reference)
+
+
+@pytest.mark.parametrize(
+    "backend,entry,dtype,shape",
+    [
+        ("triton", "triton", torch.float32, (1, 1024, 2048)),
+        ("tilelang", "tilelang", torch.bfloat16, (8, 256, 512)),
+        ("ascendc", "cube", torch.bfloat16, (8, 256, 512)),
+    ],
+)
+def test_gemm_host_dispatch(backend, entry, dtype, shape):
+    """Verify that warm inference actually reaches the optional native launcher."""
+    if backend == "triton":
+        if pytest.importorskip("triton").__version__ != "3.2.0":
+            pytest.skip("requires the Triton 3.2 launcher")
+        gemm = triton(dtype)["gemm"][1]
+    elif backend == "tilelang":
+        if find_spec("tilelang") is None:
+            pytest.skip("requires TileLang-Ascend")
+        gemm = tilelang(dtype)["gemm"]
+    else:
+        if not shutil.which("bisheng"):
+            pytest.skip("requires CANN compiler")
+        gemm = ascendc(dtype)["gemm"]
+    module = host.gemm_host()
+    if module is None:
+        pytest.skip("optional GEMM host extension unavailable")
+    rows, depth, columns = shape
+    left = torch.ones(rows, depth, device="npu", dtype=dtype)
+    right = torch.ones(depth, columns, device="npu", dtype=dtype)
+    with torch.no_grad():
+        gemm(left, right)
+        with patch.object(module, entry, wraps=getattr(module, entry)) as launch:
+            product = gemm(left, right)
+            launch.assert_called_once()
+        shifted = torch.empty(left.numel() + 1, device="npu", dtype=dtype)[1:].view_as(
+            left
+        )
+        assert host.host_projection(shifted, right) is None
+    torch.npu.synchronize()
+    assert torch.all(product.cpu() == depth)
+
+    if backend != "triton":
+        # No live results. The current stream can reuse the same output allocation.
+        with torch.no_grad():
+            torch.npu.reset_peak_memory_stats()
+            base = torch.npu.memory_allocated()
+            for _ in range(32):
+                gemm(left, right)
+            torch.npu.synchronize()
+            peak = torch.npu.max_memory_allocated() - base
+            assert peak <= 2 * (product.nbytes + 512)
