@@ -298,11 +298,12 @@ def test_four_way_cli_and_export(tmp_path, monkeypatch) -> None:
     main()
     record = json.loads(path.read_text())
     assert record["tilelang_target"] == "ascendc"
-    assert record["tilelang"]["launches"][0]["tile"] == [64, 64, 32]
+    assert record["tilelang"]["launches"][0]["tile"] == [32, 32, 128]
     target = tmp_path / "four.csv"
     export([path], target)
     with target.open() as stream:
         row = next(csv.DictReader(stream))
+    assert row["tilelang_tiles"] == "32x32x128"
     for name in ("raw", "native", "triton"):
         ratio = (
             record[name]["latency"]["p50_microseconds"]
