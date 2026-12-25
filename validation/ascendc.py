@@ -1,0 +1,8 @@
+"""Bind the paired LLM cases to the ascendc device implementation."""
+
+from functools import partial
+
+from ascendkernel.ascendc.runtime import program
+from validation import llm
+
+candidates = partial(llm.candidates, program=program)

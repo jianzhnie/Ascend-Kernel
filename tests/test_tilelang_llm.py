@@ -1,7 +1,8 @@
-"""Four-way device validation, independent gradients and TileLang boundary cases."""
+"""Four-way device validation, shared TileLang and Ascend C boundary tests."""
 
 import csv
 import json
+import shutil
 import sys
 from functools import partial
 from importlib.util import find_spec
@@ -11,19 +12,8 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.tilelang import (
-    activation,
-    bmm,
-    dense_attention,
-    indexed_attention,
-    rms_norm,
-    scaled_masked_softmax,
-    softmax,
-)
-from ascendkernel.tilelang.quantization import dynamic_quant, quant_matmul
-from ascendkernel.tilelang.routing import route_two
+from ascendkernel import ascendc, tilelang
 from ascendkernel.tilelang.runtime import capture_launches
-from ascendkernel.tilelang.vector import scatter
 from benchmarks.torch_npu import main, measure_pair
 from benchmarks.triton_report import export
 from validation.raw_examples import Examples
@@ -33,15 +23,29 @@ from validation.torch_npu import check_pair, local_pairs
 pytestmark = [
     pytest.mark.npu,
     pytest.mark.skipif(not torch.npu.is_available(), reason="Ascend NPU unavailable"),
-    pytest.mark.skipif(
-        find_spec("tilelang") is None, reason="requires TileLang-Ascend"
-    ),
 ]
+requires_tilelang = pytest.mark.skipif(
+    find_spec("tilelang") is None, reason="requires TileLang-Ascend"
+)
+
+
+@pytest.fixture(params=["tilelang", "ascendc"])
+def backend(request):
+    if request.param == "tilelang":
+        if find_spec("tilelang") is None:
+            pytest.skip("requires TileLang-Ascend")
+        return tilelang
+    if not shutil.which("bisheng"):
+        pytest.skip("requires CANN compiler")
+    return ascendc
+
+
 DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("boundary", [False, True])
+@requires_tilelang
 def test_four_backends(dtype: torch.dtype, boundary: bool) -> None:
     pytest.importorskip("triton")
     from validation.triton_ascend import candidates as triton_candidates
@@ -98,7 +102,7 @@ def check_gradient(
 
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("width", [67, 4097])
-def test_rms_norm_strided_tail(dtype: torch.dtype, width: int) -> None:
+def test_rms_norm_strided_tail(backend, dtype: torch.dtype, width: int) -> None:
     generator = torch.Generator().manual_seed(13)
     host = [
         torch.randn(1, 2 * width, generator=generator, dtype=dtype),
@@ -115,14 +119,14 @@ def test_rms_norm_strided_tail(dtype: torch.dtype, width: int) -> None:
     expected = torch.nn.functional.rms_norm(
         references[0], (width,), references[1], eps=1e-6
     )
-    check_gradient(rms_norm(*inputs), expected, inputs, references)
+    check_gradient(backend.rms_norm(*inputs), expected, inputs, references)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize(
     "kind", ["silu", "gelu_tanh", "swiglu", "geglu", "masked_softmax"]
 )
-def test_activation_and_mask_gradients(dtype: torch.dtype, kind: str) -> None:
+def test_activation_and_mask_gradients(backend, dtype: torch.dtype, kind: str) -> None:
     generator = torch.Generator().manual_seed(29)
     width = 1026 if kind in ("geglu", "swiglu") else 513
     host = torch.randn((3, width), generator=generator, dtype=dtype)
@@ -131,7 +135,7 @@ def test_activation_and_mask_gradients(dtype: torch.dtype, kind: str) -> None:
     if kind == "masked_softmax":
         mask = torch.rand(host.shape, generator=generator) > 0.5
         mask[0] = False
-        actual = scaled_masked_softmax(states, 0.25, mask.to("npu"))
+        actual = backend.scaled_masked_softmax(states, 0.25, mask.to("npu"))
         expected = (
             (reference * 0.25)
             .masked_fill(~mask, -1e30)
@@ -139,7 +143,7 @@ def test_activation_and_mask_gradients(dtype: torch.dtype, kind: str) -> None:
             .masked_fill(~mask, 0)
         )
     else:
-        actual = activation(states, kind)
+        actual = backend.activation(states, kind)
         if kind in ("geglu", "swiglu"):
             values, gates = reference.chunk(2, -1)
             expected = values * (
@@ -155,7 +159,7 @@ def test_activation_and_mask_gradients(dtype: torch.dtype, kind: str) -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_strided_cube_and_masked_gqa(dtype: torch.dtype) -> None:
+def test_strided_cube_and_masked_gqa(backend, dtype: torch.dtype) -> None:
     generator = torch.Generator().manual_seed(23)
     host = [
         torch.randn(shape, dtype=dtype, generator=generator)
@@ -163,7 +167,7 @@ def test_strided_cube_and_masked_gqa(dtype: torch.dtype) -> None:
     ]
     inputs = [host[0].to("npu").mT.requires_grad_(), host[1].to("npu").requires_grad_()]
     refs = [host[0].double().mT.requires_grad_(), host[1].double().requires_grad_()]
-    check_gradient(bmm(*inputs), torch.bmm(*refs), inputs, refs)
+    check_gradient(backend.bmm(*inputs), torch.bmm(*refs), inputs, refs)
     host = [
         torch.randn(shape, dtype=dtype, generator=generator)
         for shape in ((1, 7, 4, 18), (1, 69, 2, 18), (1, 69, 2, 21))
@@ -172,7 +176,7 @@ def test_strided_cube_and_masked_gqa(dtype: torch.dtype) -> None:
     refs = [x.double().requires_grad_() for x in host]
     mask = torch.rand((1, 7, 69), generator=generator) > 0.25
     mask[:, 0] = False
-    actual = dense_attention(*inputs, keep=mask.to("npu"))
+    actual = backend.dense_attention(*inputs, keep=mask.to("npu"))
     expected = torch.nn.functional.scaled_dot_product_attention(
         refs[0].transpose(1, 2),
         refs[1].repeat_interleave(2, 2).transpose(1, 2),
@@ -183,17 +187,17 @@ def test_strided_cube_and_masked_gqa(dtype: torch.dtype) -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_index_rounding_and_ties(dtype: torch.dtype) -> None:
+def test_index_rounding_and_ties(backend, dtype: torch.dtype) -> None:
     states = torch.tensor(
         [[254.0, 1.0, 3.0, 5.0, -1.0, -3.0, -5.0], [0.0] * 7], dtype=dtype, device="npu"
     )
-    codes, scale = dynamic_quant(states, transpose=True)
-    weights, ids = route_two(
+    codes, scale = backend.dynamic_quant(states, transpose=True)
+    weights, ids = backend.route_two(
         torch.zeros((5, 7), device="npu", dtype=dtype), normalize=True
     )
     indices = torch.arange(14).reshape(2, 7) % 2
     zeros = torch.zeros_like(states)
-    copied = scatter(zeros, indices.to("npu"), states)
+    copied = backend.scatter(zeros, indices.to("npu"), states)
     torch.npu.synchronize()
     assert codes.cpu().T.tolist() == [[127, 0, 2, 2, 0, -2, -2], [0] * 7]
     assert scale.cpu().tolist() == [[2.0, 1.0]]
@@ -206,12 +210,12 @@ def test_index_rounding_and_ties(dtype: torch.dtype) -> None:
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
-def test_quant_projection_unaligned(dtype: torch.dtype) -> None:
+def test_quant_projection_unaligned(backend, dtype: torch.dtype) -> None:
     generator = torch.Generator().manual_seed(39)
     x = torch.randint(-16, 16, (3, 65), generator=generator, dtype=torch.int8)
     w = torch.randint(-16, 16, (19, 65), generator=generator, dtype=torch.int8)
     scales = torch.full((19, 1), 0.125, device="npu")
-    output = quant_matmul(
+    output = backend.quant_matmul(
         x.to("npu"), w.to("npu"), scales[:3], scales, output_dtype=dtype
     )
     torch.npu.synchronize()
@@ -221,19 +225,21 @@ def test_quant_projection_unaligned(dtype: torch.dtype) -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_wide_reductions_and_empty_indexed_attention(dtype: torch.dtype) -> None:
+def test_wide_reductions_and_empty_indexed_attention(
+    backend, dtype: torch.dtype
+) -> None:
     values = (torch.arange(3 * 2049).reshape(3, -1) % 13 - 6).to(dtype)
     values[0].zero_()
     values[1, -1] = -127
     values[2, 0] = 127
     states = values.to("npu")
-    probabilities = softmax(states)
-    codes, scales = dynamic_quant(states)
+    probabilities = backend.softmax(states)
+    codes, scales = backend.dynamic_quant(states)
     query = states[:, :16].contiguous().view(1, 3, 1, 16)
-    sparse = indexed_attention(
+    sparse = backend.indexed_attention(
         query, query, query, torch.full((1, 3, 7), -1, device="npu")
     )
-    paged = indexed_attention(
+    paged = backend.indexed_attention(
         query[:, :1],
         query,
         query,
@@ -249,20 +255,21 @@ def test_wide_reductions_and_empty_indexed_attention(dtype: torch.dtype) -> None
     assert sparse.cpu().count_nonzero() == paged.cpu().count_nonzero() == 0
 
 
-def test_invalid_inputs() -> None:
+def test_invalid_inputs(backend) -> None:
     states = torch.ones(3, 7, device="npu")
     with pytest.raises(ValueError, match="NPU"):
-        bmm(torch.ones(3, 7, 1), torch.ones(3, 1, 7))
+        backend.bmm(torch.ones(3, 7, 1), torch.ones(3, 1, 7))
     with pytest.raises(ValueError, match="weight"):
-        rms_norm(states, states[0, :4])
+        backend.rms_norm(states, states[0, :4])
     with pytest.raises(ValueError, match="even"):
-        activation(states, "geglu")
+        backend.activation(states, "geglu")
     with pytest.raises(ValueError, match="mask"):
-        scaled_masked_softmax(states, 1.0, states)
+        backend.scaled_masked_softmax(states, 1.0, states)
     with pytest.raises(ValueError, match="eight"):
-        route_two(states, states[0])
+        backend.route_two(states, states[0])
 
 
+@requires_tilelang
 def test_four_way_cli_and_export(tmp_path, monkeypatch) -> None:
     pytest.importorskip("triton")
     from validation.triton_ascend import candidates as triton_candidates

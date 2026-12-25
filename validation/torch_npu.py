@@ -31,6 +31,7 @@ def check_pair(
     *,
     triton: BenchmarkOperation | None = None,
     tilelang: BenchmarkOperation | None = None,
+    ascendc: BenchmarkOperation | None = None,
 ) -> dict[str, list[ComparisonMetrics]]:
     """Check every backend independently, then compare the same device outputs."""
     case = pair.raw
@@ -42,6 +43,8 @@ def check_pair(
         operations["triton"] = triton
     if tilelang is not None:
         operations["tilelang"] = tilelang
+    if ascendc is not None:
+        operations["ascendc"] = ascendc
     for label, operation in operations.items():
         result = operation()
         metrics[label] = check_outputs(
