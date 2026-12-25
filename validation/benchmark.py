@@ -8,7 +8,7 @@ import torch
 
 
 class BenchmarkOperation(Protocol):
-    def __call__(self) -> torch.Tensor: ...
+    def __call__(self) -> torch.Tensor | tuple[torch.Tensor, ...]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
