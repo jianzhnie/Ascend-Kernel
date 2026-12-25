@@ -48,6 +48,8 @@ python -m ascendkernel.cli doctor
 
 ## 已实现算子
 
+请将 benchmark 导出的 CSV、JSON、日志和输出张量保存在本地 `reports/` 目录。提交时保留复现命令、测量条件和 Markdown 汇总，原始结果留在本地。
+
 ### Raw PyTorch 基线
 
 [LLM 算子清单与实施计划](docs/developer_reference/llm_operator_inventory.md) 对照分享原文的 19 类算子、61 个融合条目及仓库已有入口。[阶段 1B](docs/developer_reference/raw_torch_extended.md) 覆盖矩阵和向量、稀疏与递推注意力、量化、缓存、采样、专家、训练目标与优化器。单设备共有 218 个可复现场景，另有 18 个 torch.distributed 场景。

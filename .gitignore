@@ -224,7 +224,6 @@ __marimo__/
 .tilelang/
 *.o
 *.a
-*.jsonl
 
 # Local benchmark and profiling output
 benchmark-results/
@@ -232,5 +231,15 @@ profiling/
 .triton-cxx20
 *.txt
 *.log
+*.csv
+*.tsv
 *.json
+*.jsonl
+*.ndjson
+*.csv.gz
+*.tsv.gz
+*.json.gz
+*.jsonl.gz
+*.ndjson.gz
+*.pt
 reports/
