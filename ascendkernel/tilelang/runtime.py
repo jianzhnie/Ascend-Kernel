@@ -151,7 +151,7 @@ class Launcher:
             self.dispatch = ctypes.CDLL(library.name).call
         if artifact.launch.kernel.startswith("packed_"):
             group, self.row_width = artifact.launch.tile
-            self.row_group = group * 2
+            self.row_group = group
         elif artifact.launch.kernel == "wide_rms_norm":
             _, strip, chunks = artifact.launch.tile
             self.row_width = strip * chunks
@@ -169,16 +169,20 @@ class Launcher:
 
     def __call__(self, *tensors: torch.Tensor) -> None:
         device = tensors[0].device
-        if (
-            len(tensors) != self.arity
-            or device.type != "npu"
-            or any(t.device != device or not t.is_contiguous() for t in tensors)
-        ):
+        if len(tensors) != self.arity or device.type != "npu":
             raise ValueError("expected contiguous input and output buffers on one NPU")
-        pointers = [t.data_ptr() for t in tensors]
-        sizes = [tensors[i].size(j) for i, j in self.dimensions]
+        arguments = []
+        for tensor in tensors:
+            if tensor.device != device or not tensor.is_contiguous():
+                raise ValueError(
+                    "expected contiguous input and output buffers on one NPU"
+                )
+            arguments.append(tensor.data_ptr())
+        for index, axis in self.dimensions:
+            arguments.append(tensors[index].size(axis))
         with device_guard(device):
-            self.dispatch(*pointers, *sizes, raw_stream(device.index))
+            arguments.append(raw_stream(device.index))
+            self.dispatch(*arguments)
         launches = recording.get()
         if launches is not None:
             launches.append(self.launch)

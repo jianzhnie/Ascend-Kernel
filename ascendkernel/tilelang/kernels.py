@@ -314,60 +314,64 @@ def packed_program(kind: str, dtype: str, valid: int, epsilon: float) -> Program
         weights: T.Tensor((width,), dtype),
         result: T.Tensor((rows, width), dtype),
     ):
-        with T.Kernel(rows // (2 * group), is_npu=True) as (core, vector):
+        with T.Kernel(T.ceildiv(rows, 2 * group), is_npu=True) as (core, vector):
             start = (2 * core + vector) * group
             values = T.alloc_ub((group, width), "float32")
             gates = T.alloc_ub((group, width), "float32")
             work = T.alloc_ub((group, width), "float32")
-            if low_precision:
-                packed = T.alloc_ub((group, width), dtype)
-                T.copy(states[start, 0], packed)
-                T.tile.cast(values, packed, "CAST_NONE", elements)
-            else:
-                T.copy(states[start, 0], values)
-            if gated:
+            if start < rows:
                 if low_precision:
-                    gate_input = T.alloc_ub((group, width), dtype)
-                    T.copy(states[start, width], gate_input)
-                    T.tile.cast(gates, gate_input, "CAST_NONE", elements)
+                    packed = T.alloc_ub((group, width), dtype)
+                    T.copy(states[start, 0], packed)
+                    T.tile.cast(values, packed, "CAST_NONE", elements)
                 else:
-                    T.copy(states[start, width], gates)
-                T.tile.mul(work, gates, -1.0)
-                T.tile.exp(work, work)
-                T.tile.add(work, work, 1.0)
-                T.tile.div(gates, gates, work)
-                T.tile.mul(values, values, gates)
-            else:
-                scale = T.alloc_ub((group, 1), "float32")
-                factor = T.alloc_ub((1, width), "float32")
+                    T.copy(states[start, 0], values)
+                if gated:
+                    if low_precision:
+                        gate_input = T.alloc_ub((group, width), dtype)
+                        T.copy(states[start, width], gate_input)
+                        T.tile.cast(gates, gate_input, "CAST_NONE", elements)
+                    else:
+                        T.copy(states[start, width], gates)
+                    T.tile.mul(work, gates, -1.0)
+                    T.tile.exp(work, work)
+                    T.tile.add(work, work, 1.0)
+                    T.tile.div(gates, gates, work)
+                    T.tile.mul(values, values, gates)
+                else:
+                    scale = T.alloc_ub((group, 1), "float32")
+                    factor = T.alloc_ub((1, width), "float32")
+                    if low_precision:
+                        weight_input = T.alloc_ub((1, width), dtype)
+                        T.copy(weights[0], weight_input)
+                        T.tile.cast(factor, weight_input, "CAST_NONE", width)
+                    else:
+                        T.copy(weights[0], factor)
+                    T.tile.mul(work, values, values)
+                    T.reduce_sum(work, scale, dim=-1)
+                    T.tile.mul(scale, scale, T.cast(1.0 / valid, "float32"))
+                    T.tile.add(scale, scale, T.cast(epsilon, "float32"))
+                    T.tile.sqrt(scale, scale)
+                    T.tile.broadcast(work, scale)
+                    T.tile.div(gates, values, work)
+                    if group == 1:
+                        T.tile.mul(values, gates, factor)
+                    else:
+                        T.tile.broadcast(work, factor, axis=0)
+                        T.tile.mul(values, gates, work)
                 if low_precision:
-                    weight_input = T.alloc_ub((1, width), dtype)
-                    T.copy(weights[0], weight_input)
-                    T.tile.cast(factor, weight_input, "CAST_NONE", width)
+                    output = T.alloc_ub((group, width), dtype)
+                    T.tile.cast(output, values, "CAST_RINT", elements)
+                    T.copy(output, result[start, 0])
                 else:
-                    T.copy(weights[0], factor)
-                T.tile.mul(work, values, values)
-                T.reduce_sum(work, scale, dim=-1)
-                T.tile.mul(scale, scale, T.cast(1.0 / valid, "float32"))
-                T.tile.add(scale, scale, T.cast(epsilon, "float32"))
-                T.tile.sqrt(scale, scale)
-                T.tile.broadcast(work, scale)
-                T.tile.div(gates, values, work)
-                T.tile.broadcast(work, factor, axis=0)
-                T.tile.mul(values, gates, work)
-            if low_precision:
-                output = T.alloc_ub((group, width), dtype)
-                T.tile.cast(output, values, "CAST_RINT", elements)
-                T.copy(output, result[start, 0])
-            else:
-                T.copy(values, result[start, 0])
+                    T.copy(values, result[start, 0])
 
     return Program(compute, "packed_" + kind, (group, width), dtype)
 
 
 @cache
 def projection_program(
-    dtype: str, tile_rows: int, transpose: bool, full_panels: bool
+    dtype: str, tile_rows: int, transpose: bool, pipelined_step: int
 ) -> Program:
     """Let the 2D copy lowering bound tail transfers in the original ND matrices."""
     _, T = backend()
@@ -375,9 +379,9 @@ def projection_program(
     columns = T.symbolic("columns")
     depth = T.symbolic("depth")
     tile_columns = max(64, tile_rows)
-    step = 32 if tile_rows == 64 else 64
     # A partial K panel must finish clearing L1 before the copy starts.
-    stages = 2 if full_panels else 0
+    step = pipelined_step or (32 if tile_rows == 64 else 64)
+    stages = 2 if pipelined_step else 0
     column_tiles = T.ceildiv(columns, tile_columns)
     right_shape = (columns, depth) if transpose else (depth, columns)
     panel_shape = (tile_columns, step) if transpose else (step, tile_columns)

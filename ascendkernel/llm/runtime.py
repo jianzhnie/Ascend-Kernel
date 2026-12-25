@@ -39,24 +39,32 @@ def bind(operation: Callable, program: Program) -> Callable:
     return bound
 
 
-def validate(*tensors: torch.Tensor) -> None:
+DTYPE_NAMES = (
+    {torch.float16: "float16", torch.bfloat16: "bfloat16", torch.float32: "float32"}
+    if torch is not None
+    else {}
+)
+
+
+def validate(first: torch.Tensor, *others: torch.Tensor) -> str:
+    """Check NPU inputs and resolve the backend dtype once."""
     if torch is None:
         raise RuntimeError("PyTorch is required for Ascend operators")
-    first = tensors[0]
-    if first.device.type != "npu" or first.dtype not in (
-        torch.float16,
-        torch.bfloat16,
-        torch.float32,
-    ):
+    dtype = DTYPE_NAMES.get(first.dtype)
+    device = first.device
+    if device.type != "npu" or dtype is None:
         raise ValueError("expected FP16, BF16 or FP32 NPU tensors")
-    if any(
-        t.device != first.device
-        or t.dtype != first.dtype
-        or not t.numel()
-        or not t.ndim
-        for t in tensors
-    ):
+    if not first.ndim or not first.numel():
         raise ValueError("expected nonempty tensors with matching dtype and device")
+    for tensor in others:
+        if (
+            tensor.device != device
+            or tensor.dtype != first.dtype
+            or not tensor.ndim
+            or not tensor.numel()
+        ):
+            raise ValueError("expected nonempty tensors with matching dtype and device")
+    return dtype
 
 
 def packed_rows(program: Program, states: torch.Tensor, weight=None, epsilon=0.0):
@@ -64,10 +72,14 @@ def packed_rows(program: Program, states: torch.Tensor, weight=None, epsilon=0.0
     gated = weight is None
     width = states.size(-1) // 2 if gated else states.size(-1)
     rows = states.numel() // states.size(-1)
-    dtype = str(states.dtype).split(".")[-1]
+    dtype = DTYPE_NAMES[states.dtype]
     launch = program("packed", "swiglu" if gated else "rms_norm", dtype, width, epsilon)
     tile = launch.row_width
     extra = -rows % launch.row_group
+    if not gated and not extra and width == tile and states.ndim == 2:
+        result = states.new_empty((rows, width))
+        launch(states, weight, result)
+        return result
     values = states.view(rows, states.size(-1))
     if tile != width or extra:
         if gated:

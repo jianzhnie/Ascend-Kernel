@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -122,12 +122,18 @@ def environment() -> dict:
     return library()[1].copy()
 
 
-def cube(lib, stream, tensors, dtype, tile_rows, wide):
-    a, b, result = tensors
-    rows, depth = a.shape[-2:]
-    columns = result.size(-1)
-    batched = a.ndim == 3
-    batch = a.size(0) if batched else 1
+@lru_cache(maxsize=256)
+def cube_layout(
+    rows: int,
+    columns: int,
+    depth: int,
+    batch: int,
+    batched: bool,
+    dtype: str,
+    tile_rows: int,
+    wide: bool,
+) -> tuple[int, Launch]:
+    """Cache launch parameters without keeping any stream or tensor alive."""
     if depth > 65535 or (batched and (rows % 64 or columns % 64 or depth % 32)):
         raise ValueError("Cube requires 64x64x32 padding and K stride at most 65535")
     code = ("float16", "bfloat16", "float32", "int8").index(dtype)
@@ -135,18 +141,30 @@ def cube(lib, stream, tensors, dtype, tile_rows, wide):
         code += 4
     elif code == 2 and not batched and not wide:
         code = 6
-    prefix = (batch,) if batched else ()
-    panel = (columns, depth) if 2 <= code <= 5 else (depth, columns)
-    if b.shape != prefix + panel or result.shape != prefix + (rows, columns):
-        raise ValueError("invalid Cube layout")
     tile_columns = max(64, tile_rows)
     step = 32 if tile_rows == 64 else 64
     row_tiles = (rows + tile_rows - 1) // tile_rows
     column_tiles = (columns + tile_columns - 1) // tile_columns
     blocks = min(24, batch * row_tiles * column_tiles)
+    return code, Launch("cube_product", (tile_rows, tile_columns, step), dtype, blocks)
+
+
+def cube(lib, stream, tensors, dtype, tile_rows, wide):
+    a, b, result = tensors
+    rows, depth = a.size(-2), a.size(-1)
+    columns = result.size(-1)
+    batched = a.ndim == 3
+    batch = a.size(0) if batched else 1
+    code, launch = cube_layout(
+        rows, columns, depth, batch, batched, dtype, tile_rows, wide
+    )
+    prefix = (batch,) if batched else ()
+    panel = (columns, depth) if 2 <= code <= 5 else (depth, columns)
+    if b.shape != prefix + panel or result.shape != prefix + (rows, columns):
+        raise ValueError("invalid Cube layout")
     status = lib.launch_cube(
         stream,
-        blocks,
+        launch.blocks,
         a.data_ptr(),
         b.data_ptr(),
         result.data_ptr(),
@@ -157,9 +175,7 @@ def cube(lib, stream, tensors, dtype, tile_rows, wide):
         code,
         tile_rows,
     )
-    return status, Launch(
-        "cube_product", (tile_rows, tile_columns, step), dtype, blocks
-    )
+    return status, launch
 
 
 def vector(lib, stream, tensors, kind, parameters):
@@ -213,6 +229,8 @@ def program(name: str, *parameters):
             raise ValueError("packed width exceeds local memory")
         code = ("float16", "bfloat16", "float32").index(dtype)
         gated = kind == "swiglu"
+        packed_name = "wide_rms_norm" if width > 4096 else "packed_" + kind
+        packed_tile = (1, min(width, 4096))
     elif name == "index":
         kind = "scatter_rows" if parameters[0] else "gather_rows"
     else:
@@ -222,13 +240,19 @@ def program(name: str, *parameters):
 
     def run(*tensors):
         device = tensors[0].device
-        if device.type != "npu" or any(
-            t.device != device or not t.is_contiguous() or not 0 < t.numel() < 2**32
-            for t in tensors
-        ):
+        if device.type != "npu":
             raise ValueError(
                 "expected contiguous 32-bit addressable tensors on one NPU"
             )
+        for tensor in tensors:
+            if (
+                tensor.device != device
+                or not tensor.is_contiguous()
+                or not 0 < tensor.numel() < 2**32
+            ):
+                raise ValueError(
+                    "expected contiguous 32-bit addressable tensors on one NPU"
+                )
         with device_guard(device):
             stream = raw_stream(device.index)
             if name in ("cube", "projection"):
@@ -249,8 +273,10 @@ def program(name: str, *parameters):
                     gated,
                     epsilon,
                 )
-                kernel = "wide_rms_norm" if width > 4096 else "packed_" + kind
-                launch = Launch(kernel, (1, min(width, 4096)), dtype, blocks)
+                if status or recording.get() is not None:
+                    launch = Launch(packed_name, packed_tile, dtype, blocks)
+                else:
+                    return
             else:
                 status, launch = vector(lib, stream, tensors, kind, parameters)
         if status:

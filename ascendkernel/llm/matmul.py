@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+from typing import Protocol
+
 from ascendkernel.llm.runtime import Program, torch, validate
 
 
@@ -78,13 +81,35 @@ def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Ten
         raise ValueError("expected two matrices")
     if torch.is_grad_enabled() and (left.requires_grad or right.requires_grad):
         return bmm(program, left.unsqueeze(0), right.unsqueeze(0))[0]
-    validate(left, right)
+    dtype = validate(left, right)
     rows, depth = left.shape
     if depth != right.size(0):
         raise ValueError("expected [M,K] and [K,N]")
     if depth > 65535:
         raise ValueError("Cube input stride exceeds 65535")
     columns = right.size(1)
+    transpose = columns > 65535 or (right.stride(0) == 1 and right.stride(1) == depth)
+    launch = projection(program, dtype, rows, columns, depth, transpose)
+    if launch.transpose_right:
+        right = right.mT
+    output = left.new_empty((rows, columns))
+    launch(left.contiguous(), right.contiguous(), output)
+    return output
+
+
+class Projection(Protocol):
+    transpose_right: bool
+
+    def __call__(
+        self, left: torch.Tensor, right: torch.Tensor, output: torch.Tensor
+    ) -> None: ...
+
+
+@lru_cache(maxsize=256)
+def projection(
+    program: Program, dtype: str, rows: int, columns: int, depth: int, transpose: bool
+) -> Projection:
+    """Share geometry only. Weight contents and stream selection are per call."""
     # Allow enough independent tiles to occupy 24 Cube cores.
     if rows <= 16:
         tile_rows = 16
@@ -92,16 +117,13 @@ def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Ten
         tile_rows = 128
     else:
         tile_rows = 64
-    transpose = columns > 65535 or (right.stride(0) == 1 and right.stride(1) == depth)
-    full_panels = depth % 128 == 0 and columns % max(64, tile_rows) == 0
-    launch = program(
-        "projection", str(left.dtype).split(".")[-1], tile_rows, transpose, full_panels
-    )
-    if launch.transpose_right:
-        right = right.mT
-    output = left.new_empty((rows, columns))
-    launch(left.contiguous(), right.contiguous(), output)
-    return output
+    # Keep the original pipeline for K=128 and other unpaired 128-wide panels.
+    pipelined_step = 0
+    if depth % 128 == 0 and columns % max(64, tile_rows) == 0:
+        pipelined_step = 32 if tile_rows == 64 else 64
+        if tile_rows == 128 and dtype != "float32" and depth % 256 == 0:
+            pipelined_step = 128
+    return program("projection", dtype, tile_rows, transpose, pipelined_step)
 
 
 def grouped_gemm(

@@ -115,7 +115,8 @@ def rms_norm(
     """
     validate(hidden_states, weight)
     if (
-        weight.shape != hidden_states.shape[-1:]
+        weight.ndim != 1
+        or weight.size(0) != hidden_states.size(-1)
         or not math.isfinite(epsilon)
         or epsilon <= 0
     ):

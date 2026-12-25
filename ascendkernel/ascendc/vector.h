@@ -41,9 +41,13 @@ __aicore__ inline void Normalize(uint32_t kind, uint32_t width, uint32_t valid,
         PipeBarrier<PIPE_V>();
         Sqrt(scalar, scalar, 8);
         PipeBarrier<PIPE_ALL>();
-        Duplicate(work, scalar.GetValue(0), width);
-        PipeBarrier<PIPE_V>();
-        Div(output, x, work, width);
+        if (width == kMaxRow) {
+            Muls(output, x, 1.0f / scalar.GetValue(0), width);
+        } else {
+            Duplicate(work, scalar.GetValue(0), width);
+            PipeBarrier<PIPE_V>();
+            Div(output, x, work, width);
+        }
         PipeBarrier<PIPE_V>();
         Mul(output, output, weight, width);
     } else if (kind == SOFTMAX) {
