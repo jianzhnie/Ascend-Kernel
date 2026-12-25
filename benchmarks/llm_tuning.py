@@ -58,6 +58,18 @@ REDUCTIONS.update(
 )
 
 
+ROUND_THREE = (*PROJECTIONS, *REDUCTIONS)
+PROJECTIONS.update(
+    {
+        "micro": (16, 128, 64),
+        "decode_long_k": (8, 4096, 512),
+        "unaligned_k": (129, 2051, 257),
+        "deep_k": (384, 4096, 1024),
+        "multi_wave": (768, 2048, 1024),
+    }
+)
+
+
 def workloads(examples: Examples, profile: str) -> Iterator[Pair]:
     """Use the same rounded CPU samples for all five implementations."""
     if profile in PROJECTIONS:
@@ -145,11 +157,18 @@ def main() -> None:
         action="store_true",
         help="Include single and odd row counts at 4096 and the 4095 boundary",
     )
+    suites.add_argument(
+        "--round-four",
+        action="store_true",
+        help="Measure GEMM across K tails, long reductions and multiple Cube waves",
+    )
     options = parser.parse_args()
     if options.round_two:
         options.profile = ROUND_TWO
     elif options.round_three:
-        options.profile = (*PROJECTIONS, *REDUCTIONS)
+        options.profile = ROUND_THREE
+    elif options.round_four:
+        options.profile = tuple(PROJECTIONS)
     if options.warmup < 1 or options.iterations < 3:
         parser.error("require warmup and at least three measurements")
     if options.reference and options.reference.resolve() == options.output.resolve():
@@ -229,7 +248,7 @@ def main() -> None:
                         torch.npu.synchronize(device)
                         outputs[label] = current.cpu()
                     if (
-                        (options.round_two or options.round_three)
+                        (options.round_two or options.round_three or options.round_four)
                         and name == "gemm"
                         and dtype == "float32"
                     ):

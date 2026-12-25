@@ -330,6 +330,20 @@ def test_tuning_report_separates_weight_preparation(tmp_path):
     assert rows[2]["after_nk_pack_us"] == ""
     assert rows[4]["after_nk_pack_us"] == 20
     assert rows[4]["after_nk_p50_us"] == 10
+    assert rows[4]["after_nk_first_faster_call"] == ""
+    prepared = record["tilelang"]["prepared_nk"]
+    prepared["latency"] = dict(prepared["latency"], p50_microseconds=5.0)
+    for path in paths[2:]:
+        path.write_text(json.dumps(record))
+    rows = paired_rows(paths[:2], paths[2:])
+    assert rows[3]["after_nk_first_faster_call"] == 5
+    assert rows[3]["before_nk_first_faster_call"] == ""
+    assert rows[3]["after_nk_p95_us"] == prepared["latency"]["p95_microseconds"]
+    without_pack = record.copy()
+    without_pack.pop("pack_nk")
+    paths[-1].write_text(json.dumps(without_pack))
+    with pytest.raises(ValueError, match="inconsistent weight"):
+        paired_rows(paths[:2], paths[2:])
     record["tilelang"]["prepared_nk"]["stride"] = [8, 1]
     paths[-1].write_text(json.dumps(record))
     with pytest.raises(ValueError, match="prepared weight layout"):

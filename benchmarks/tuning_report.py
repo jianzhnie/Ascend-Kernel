@@ -88,6 +88,8 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
         unavailable = original.get("triton_unavailable")
         if records[1].get("triton_unavailable") != unavailable:
             raise ValueError("inconsistent Triton baseline")
+        if any(("pack_nk" in entry) != ("pack_nk" in original) for entry in records):
+            raise ValueError("inconsistent weight layout measurements")
         summaries = [
             comparison_row(record, allow_missing_triton="triton_unavailable" in record)
             for record in records
@@ -138,6 +140,8 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                 row[f"{revision}_nk_pack_us"] = ""
                 row[f"{revision}_nk_p50_us"] = ""
                 row[f"{revision}_nk_cpu_relative_l2"] = ""
+                row[f"{revision}_nk_first_faster_call"] = ""
+                row[f"{revision}_nk_p95_us"] = ""
                 if name in ("tilelang", "ascendc") and "pack_nk" in original:
                     packed = [sample["prepared_nk"] for sample in samples]
                     for sample in packed:
@@ -152,6 +156,8 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                             for field in ("warmup_iterations", "measured_iterations")
                         ):
                             raise ValueError("invalid prepared projection timing")
+                        if not 0 < timing["p95_microseconds"] < math.inf:
+                            raise ValueError("invalid prepared projection P95")
                     row[f"{revision}_nk_pack_us"] = round(
                         mean(time["p50_microseconds"] for time in timings), 4
                     )
@@ -159,6 +165,20 @@ def paired_rows(before: list[Path], after: list[Path]) -> list[dict]:
                         mean(entry["latency"]["p50_microseconds"] for entry in packed),
                         4,
                     )
+                    row[f"{revision}_nk_p95_us"] = round(
+                        mean(entry["latency"]["p95_microseconds"] for entry in packed),
+                        4,
+                    )
+                    # Use CSV units of 0.0001 us to exclude exact ties.
+                    plain_ticks = round(row[f"{revision}_p50_us"] * 10_000)
+                    packed_ticks = round(row[f"{revision}_nk_p50_us"] * 10_000)
+                    if packed_ticks < plain_ticks:
+                        preparation_ticks = round(
+                            row[f"{revision}_nk_pack_us"] * 10_000
+                        )
+                        row[f"{revision}_nk_first_faster_call"] = (
+                            preparation_ticks // (plain_ticks - packed_ticks) + 1
+                        )
                     row[f"{revision}_nk_cpu_relative_l2"] = format(
                         max(entry["accuracy"]["relative_l2"] for entry in packed), ".9g"
                     )
