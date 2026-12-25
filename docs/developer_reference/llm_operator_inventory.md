@@ -2,7 +2,7 @@
 
 依据[分享原文](https://chatgpt.com/share/6b2dca5a-e5f0-83ea-96c4-ae28025d959e)第 1.2、3–14、17.3、19–20、22.1 节，对照仓库 `109ef81`。下表归并同义名称，在融合表中保留原文的 61 个独立条目。算法变体、精度格式和运行时机制随对应算子列出。编译器、算子库和硬件调优技术分别作为实现工具与策略。
 
-[阶段 1B 实现与实测](raw_torch_extended.md) 给出完整基准入口、A01–E11 对应关系、精度约定和多进程运行步骤。[阶段 2](torch_npu.md) 核对 29 个接口族。[阶段 3](triton_ascend.md) 对照全部可配对的 torch-npu 场景，列出 Triton 的实际分块、精度、延迟、吞吐及仍需组合执行的步骤。[阶段 4](tilelang_ascend.md) 复用相同的 76 个场景，给出 [413 条四方实测](tilelang_ascend.md) 和 TileLang 组合算子的执行边界。下方缺口保留为开发前的仓库快照。
+[阶段 1B 实现与实测](raw_torch_extended.md) 给出完整基准入口、A01–E11 对应关系、精度约定和多进程运行步骤。[阶段 2](torch_npu.md) 核对 29 个接口族。[阶段 3](triton_ascend.md) 对照全部可配对的 torch-npu 场景，列出 Triton 的实际分块、精度、延迟、吞吐及仍需组合执行的步骤。[阶段 4](tilelang_ascend.md) 复用相同的 76 个场景，给出 [413 条四方实测](tilelang_ascend.md) 和 TileLang 组合算子的执行边界。[阶段 5](ascendc.md) 补充手写 Ascend C 设备代码、主机分块与绑定，给出[五方实测](ascendc.md)。下方缺口保留为开发前的仓库快照。
 
 ## 已有实现与缺口
 
@@ -109,7 +109,7 @@
 | 2 · torch-npu | 逐项约束输入并显式调用适配版本的接口，复用现有 backends。先 Dense 和 A/B，再 C/D/E 和通信 | 与同设备 raw 配对。缺少接口、格式或芯片支持时记录原因。普通 ATen 调用只计一次 |
 | 3 · Triton-Ascend | 先接入现有同契约算子，再补齐掩码、非对齐分块、稀疏选择和融合反向 | 前向和梯度均通过后报告分块、编译配置、带宽或吞吐 |
 | [4 · TileLang-Ascend](tilelang_ascend.md) | 从单行 FP32 RMSNorm 扩展到多行、尾块、向量融合、Cube 矩阵和复合算子 | [四方结果](tilelang_ascend.md) 包含版本、编译、延迟、误差和分配器峰值增量 |
-| 5 · Ascend C | [ascendc](../../ascendkernel/ascendc/) 当前只有包入口。逐族实现 Host tiling、设备代码和绑定。CATLASS 样例另计 | 覆盖对齐、尾块、工作区、同步和跨流行为，多卡另验通信进度与梯度 |
+| [5 · Ascend C](ascendc.md) | [Ascend C](../../ascendkernel/ascendc/) 新增 Cube、向量、主机分块与当前流绑定，覆盖 76 个可配对场景。CATLASS 样例另计 | [五方结果](ascendc.md) 记录精度与延迟，单测另覆盖尾块、跨流使用、通信和梯度 |
 | 6 · 横向对比 | 每阶段累积相同输入的报告，按算子、设备、dtype、shape、布局、方向及并行规模匹配五种实现 | 先判精度，后报 raw P50 / 候选 P50、P95/P99、峰值内存与原始记录。速度门槛独立于正确性测试 |
 
 ### torch-npu 接口核对清单

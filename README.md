@@ -125,6 +125,17 @@ export CC="$PWD/scripts/triton_cxx20_compiler.sh" TRITON_CACHE_DIR="$PWD/.triton
 OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu --tilelang --operator rms_norm --dtype bfloat16
 ```
 
+### Ascend C
+
+[阶段 5 五方对比](docs/developer_reference/ascendc.md) 复用前四阶段的输入和参考，增加手写 [Cube 与向量内核](ascendkernel/ascendc/)、当前流调用和 HCCL 梯度检查。本地导出的明细给出每个场景的五方耗时、误差、分块、启动块数及分配器峰值。独立执行 Ascend C 只需要 PyTorch、torch-npu 和匹配的 CANN 编译环境。
+
+按项目规则取得资源和当次许可、按阶段 4 文档准备好对照环境后，可在容器的仓库根目录执行单项测量。
+
+```bash
+export CC="$PWD/scripts/triton_cxx20_compiler.sh" TRITON_CACHE_DIR="$PWD/.triton-agent"
+OMP_NUM_THREADS=2 ASCEND_RT_VISIBLE_DEVICES=0 python-tl -m benchmarks.torch_npu --ascendc --operator gemm --dtype bfloat16
+```
+
 ## Ascend 910C 训练推理统一接口
 
 `ascendkernel.api` 提供独立 Reference、CANN 和 Native 后端。CPU AUTO 使用高精度 Reference；NPU AUTO 根据当前实测性能优先 CANN。显式 `backend="native", strict=True` 不会静默回退到 CANN。
