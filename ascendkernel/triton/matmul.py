@@ -456,21 +456,18 @@ def projection_tiles(
     """Balance narrow decode projections against the number of independent tiles."""
     side = 64 if rows * columns <= 512 * 512 else 128
     block_rows = triton.next_power_of_2(max(16, min(side, rows)))
-    if rows <= 16 and columns < 1024:
-        side = 32
+    step = 128 if depth >= 1024 or (rows <= 64 and depth <= 128) else 64
+    if rows <= 16:
+        step = 128
+        if columns < 256 or (dtype == torch.float32 and columns < 1024 and depth % 128):
+            side = 32
+        elif columns >= 2048 and dtype == torch.float32 and depth % 128 == 0:
+            side = 128
+            if depth >= 1024 and depth % 256 == 0:
+                step = 256
+    if dtype != torch.float32 and depth >= 2048:
+        step = 256
     block_columns = triton.next_power_of_2(max(16, min(side, columns)))
-    step = 64
-    if depth % 128 == 0:
-        if rows <= 16 or (side == 128 and depth >= 1024):
-            step = 128
-        if (
-            rows <= 16
-            and columns <= 512
-            and depth >= 4096
-            and depth % 256 == 0
-            and dtype != torch.float32
-        ):
-            step = 256
     block_depth = triton.next_power_of_2(max(16, min(step, depth)))
     tiles = triton.cdiv(rows, block_rows) * triton.cdiv(columns, block_columns)
     constants = (
