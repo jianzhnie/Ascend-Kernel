@@ -10,20 +10,26 @@ from ascendkernel.tilelang.normalization import (
     scaled_masked_softmax,
     softmax,
 )
-from ascendkernel.tilelang.vector import activation, transpose_copy
+from ascendkernel.tilelang.quantization import dynamic_quant, quant_matmul
+from ascendkernel.tilelang.routing import route_two
+from ascendkernel.tilelang.vector import activation, scatter, transpose_copy
 
 __all__ = [
     "activation",
     "add_rms_norm",
     "bmm",
     "dense_attention",
+    "dynamic_quant",
     "gemm",
     "grouped_gemm",
     "indexed_attention",
     "layer_norm",
+    "quant_matmul",
     "rms_norm",
     "rope",
+    "route_two",
     "scaled_masked_softmax",
+    "scatter",
     "softmax",
     "transpose_copy",
 ]

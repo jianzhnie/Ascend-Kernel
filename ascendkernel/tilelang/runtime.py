@@ -44,26 +44,6 @@ def compiler_versions() -> dict[str, str]:
     }
 
 
-def validate(*tensors: torch.Tensor) -> None:
-    if torch is None:
-        raise RuntimeError("PyTorch is required for TileLang-Ascend")
-    first = tensors[0]
-    if first.device.type != "npu" or first.dtype not in (
-        torch.float16,
-        torch.bfloat16,
-        torch.float32,
-    ):
-        raise ValueError("expected FP16, BF16 or FP32 NPU tensors")
-    if any(
-        t.device != first.device
-        or t.dtype != first.dtype
-        or not t.numel()
-        or not t.ndim
-        for t in tensors
-    ):
-        raise ValueError("expected nonempty tensors with matching dtype and device")
-
-
 @dataclass(frozen=True)
 class Launch:
     kernel: str
@@ -82,7 +62,9 @@ def capture_launches() -> Iterator[list[Launch]]:
     launches = []
     token = recording.set(launches)
     try:
-        yield launches
+        # Keep autograd in this context during inspection, outside timed calls.
+        with torch.autograd.set_multithreading_enabled(False):
+            yield launches
     finally:
         recording.reset(token)
 
@@ -166,6 +148,7 @@ class Launcher:
         self.arity = artifact.arity
         self.dimensions = artifact.dimensions
         self.launch = artifact.launch
+        self.transpose_right = self.launch.dtype in ("float32", "int8")
         self.dispatch.restype = None
         self.dispatch.argtypes = (
             [ctypes.c_void_p] * self.arity
