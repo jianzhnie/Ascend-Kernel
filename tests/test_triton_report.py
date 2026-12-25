@@ -6,6 +6,7 @@ import json
 import pytest
 
 from benchmarks.triton_report import export
+from benchmarks.tuning_report import paired_rows
 
 
 def measurement(rank: int) -> dict:
@@ -157,18 +158,7 @@ def test_tilelang_report_checks_launch_and_build(tmp_path):
         convert()
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        "missing Ascend C",
-        "speedup",
-        "invalid Ascend C compile",
-        "incompatible benchmark",
-        "missing or invalid output metrics",
-        "missing TileLang baseline",
-    ],
-)
-def test_five_way_report_requires_complete_evidence(tmp_path, error):
+def five_way_records():
     records = tilelang_records()
     for rank, record in enumerate(records):
         measurement = record["tilelang"]
@@ -183,6 +173,22 @@ def test_five_way_report_requires_complete_evidence(tmp_path, error):
                 "speedup_vs_tilelang": 1.0,
             },
         )
+    return records
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "missing Ascend C",
+        "speedup",
+        "invalid Ascend C compile",
+        "incompatible benchmark",
+        "missing or invalid output metrics",
+        "missing TileLang baseline",
+    ],
+)
+def test_five_way_report_requires_complete_evidence(tmp_path, error):
+    records = five_way_records()
     source = tmp_path / "records.jsonl"
     target = tmp_path / "report.csv"
     source.write_text("\n".join(map(json.dumps, records)))
@@ -206,3 +212,46 @@ def test_five_way_report_requires_complete_evidence(tmp_path, error):
     source.write_text("\n".join(map(json.dumps, records)))
     with pytest.raises(ValueError, match=error):
         export([source], target)
+
+
+def test_paired_tuning_summary(tmp_path):
+    files = [tmp_path / f"run{i}.jsonl" for i in range(4)]
+    record = five_way_records()[0]
+    record.update(
+        host="test",
+        suite="local",
+        world_size=1,
+        operator="gemm",
+        input_hashes=["a" * 64],
+    )
+    for index, path in enumerate(files):
+        if index >= 2:
+            for name in ("triton", "tilelang", "ascendc"):
+                record[name]["vs_before"] = record["vs_raw"][0]
+                record[name]["latency"]["p50_microseconds"] = 5.0
+                record[name]["speedup_vs_raw"] = 4.0
+                record[name]["speedup_vs_native"] = 4.0
+        path.write_text(json.dumps(record))
+
+    def compare():
+        return paired_rows(files[:2], files[2:])
+
+    rows = compare()
+    assert [row["speedup"] for row in rows] == [1, 1, 2, 2, 2]
+    assert rows[0]["vs_before_relative_l2"] == ""
+    assert float(rows[3]["vs_before_relative_l2"]) == 0.001
+    for key, value in (
+        ("host", "different"),
+        ("input_hashes", ["b" * 64]),
+        ("profile", "boundary"),
+    ):
+        files[-1].write_text(json.dumps({**record, key: value}))
+        with pytest.raises(ValueError):
+            compare()
+    files[-1].write_text("\n".join([json.dumps(record)] * 2))
+    with pytest.raises(ValueError, match="duplicate"):
+        compare()
+    record["ascendc"]["vs_before"] = dict(record["vs_raw"][0], relative_l2=float("inf"))
+    files[-1].write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="prior outputs"):
+        compare()

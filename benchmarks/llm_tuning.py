@@ -1,0 +1,175 @@
+"""Re-run paired inference workloads on an archived or current source tree."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+from dataclasses import asdict
+from importlib.metadata import version
+from pathlib import Path
+
+import torch
+import torch.nn.functional as functional
+
+from ascendkernel import raw_torch
+from ascendkernel import torch_npu as native
+from ascendkernel.ascendc.runtime import environment as ascendc_environment
+from ascendkernel.tilelang.runtime import environment as tilelang_environment
+from ascendkernel.triton.launch_metadata import triton_version
+from benchmarks.raw_torch import DTYPES
+from benchmarks.torch_npu import measure_pair
+from validation.ascendc import candidates as ascendc_candidates
+from validation.comparator import compare_tensors
+from validation.raw_examples import Examples
+from validation.tilelang_ascend import candidates as tilelang_candidates
+from validation.torch_npu import Pair, local_pairs
+from validation.triton_ascend import candidates as triton_candidates
+
+OPERATORS = ("gemm", "rms_norm", "swiglu")
+
+
+def workloads(examples, profile):
+    """Preserve the stage-five samples and add longer rows and a larger projection."""
+    if profile != "large":
+        for pair in local_pairs(examples):
+            if pair.raw.name in OPERATORS:
+                yield pair
+                if pair.raw.name == "swiglu":
+                    break
+        return
+    x, w = examples.sample(512, 1024), examples.sample(1024, 2048)
+    yield Pair(
+        examples.case("gemm", raw_torch.gemm, (x, w), x.double() @ w.double()),
+        "npu_linear",
+        native.gemm,
+    )
+    states, weight = examples.sample(1024, 4096), examples.sample(4096)
+    rms = functional.rms_norm(states.double(), (4096,), weight.double(), 1e-6)
+    yield Pair(
+        examples.case("rms_norm", raw_torch.rms_norm, (states, weight), rms),
+        "npu_rms_norm",
+        native.rms_norm,
+    )
+    packed = examples.sample(1024, 8192)
+    values, gates = packed.double().chunk(2, -1)
+    yield Pair(
+        examples.case(
+            "swiglu", raw_torch.swiglu, (packed,), values * functional.silu(gates)
+        ),
+        "npu_swiglu",
+        native.swiglu,
+    )
+
+
+@torch.no_grad()
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--reference", type=Path, help="Prior JSONL with output tensors alongside"
+    )
+    parser.add_argument("--warmup", type=int, default=20)
+    parser.add_argument("--iterations", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--dtype", choices=DTYPES, nargs="+")
+    parser.add_argument(
+        "--profile",
+        choices=("boundary", "standard", "large"),
+        nargs="+",
+        default=["standard", "boundary", "large"],
+    )
+    options = parser.parse_args()
+    if options.warmup < 1 or options.iterations < 3:
+        parser.error("require warmup and at least three measurements")
+    if options.reference and options.reference.resolve() == options.output.resolve():
+        parser.error("use distinct output and reference paths")
+    device = torch.device("npu", 0)
+    torch.npu.set_device(device)
+    metadata = dict(
+        mode="eager",
+        device_name=torch.npu.get_device_name(0),
+        host=platform.node(),
+        torch=torch.__version__,
+        torch_npu=version("torch_npu"),
+        cann=Path(os.environ["ASCEND_HOME_PATH"]).resolve().name,
+        seed=options.seed,
+        threads=torch.get_num_threads(),
+        suite="local",
+        rank=0,
+        world_size=1,
+        triton_ascend=version("triton-ascend"),
+        triton_version=triton_version,
+        **tilelang_environment(),
+        **ascendc_environment(),
+    )
+    options.output.parent.mkdir(exist_ok=True, parents=True)
+    with options.output.open("w") as stream:
+        for profile in options.profile:
+            for dtype in options.dtype or DTYPES:
+                examples = Examples(
+                    device=device,
+                    dtype=DTYPES[dtype],
+                    seed=options.seed,
+                    boundary=profile == "boundary",
+                )
+                triton = triton_candidates(examples.dtype)
+                tilelang = tilelang_candidates(examples.dtype)
+                ascendc = ascendc_candidates(examples.dtype)
+                for pair in workloads(examples, profile):
+                    name = pair.raw.name
+                    result = measure_pair(
+                        pair,
+                        options.warmup,
+                        options.iterations,
+                        triton_candidate=triton[name],
+                        tilelang_candidate=tilelang[name],
+                        ascendc_candidate=ascendc[name],
+                    )
+                    tensors = pair.raw.inputs
+                    torch.npu.synchronize(device)
+                    signatures = [
+                        hashlib.sha256(
+                            x.cpu().contiguous().view(torch.uint8).numpy()
+                        ).hexdigest()
+                        for x in tensors
+                    ]
+                    prefix = f".{profile}.{dtype}.{name}.pt"
+                    outputs = {}
+                    for label, operation in (
+                        ("triton", triton[name][1]),
+                        ("tilelang", tilelang[name]),
+                        ("ascendc", ascendc[name]),
+                    ):
+                        current = operation(*tensors)
+                        torch.npu.synchronize(device)
+                        outputs[label] = current.cpu()
+                    if options.reference:
+                        old = torch.load(
+                            options.reference.with_suffix(prefix),
+                            map_location="cpu",
+                            weights_only=True,
+                        )
+                        for label, value in outputs.items():
+                            result[label]["vs_before"] = asdict(
+                                compare_tensors(value, old[label])
+                            )
+                    else:
+                        torch.save(outputs, options.output.with_suffix(prefix))
+                    print(
+                        json.dumps(
+                            {
+                                **metadata,
+                                "input_hashes": signatures,
+                                "profile": profile,
+                                "dtype": dtype,
+                                **result,
+                            }
+                        ),
+                        file=stream,
+                        flush=True,
+                    )
+
+
+if __name__ == "__main__":
+    main()
