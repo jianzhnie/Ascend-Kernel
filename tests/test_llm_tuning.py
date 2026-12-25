@@ -74,7 +74,10 @@ def test_packed_inference(operations, dtype, width):
         (17, 67, 67),
         (33, 32, 128),
         (64, 96, 64),
+        (256, 512, 512),
         (384, 128, 1024),
+        (385, 256, 1024),
+        (512, 2048, 1024),
         (385, 257, 1025),
         (1, 32, 65536),
     ],
@@ -125,17 +128,28 @@ def test_wide_rms(operations, dtype: torch.dtype, width: int) -> None:
 
 
 @pytest.mark.parametrize("backend", ["tilelang", "ascendc"])
-@pytest.mark.parametrize("shape", [(1, 1024, 2048), (17, 67, 67), (128, 256, 256)])
-def test_fp32_weight_updates(backend: str, shape: tuple[int, int, int]) -> None:
+@pytest.mark.parametrize(
+    ("dtype", "shape"),
+    [
+        (torch.float32, (1, 1024, 2048)),
+        (torch.float32, (17, 67, 67)),
+        (torch.float32, (128, 256, 256)),
+        (torch.float16, (385, 256, 1024)),
+        (torch.bfloat16, (385, 256, 1024)),
+    ],
+)
+def test_weight_updates(
+    backend: str, dtype: torch.dtype, shape: tuple[int, int, int]
+) -> None:
     if backend == "tilelang" and find_spec("tilelang") is None:
         pytest.skip("requires TileLang-Ascend")
     if backend == "ascendc" and not shutil.which("bisheng"):
         pytest.skip("requires CANN compiler")
-    gemm = (tilelang if backend == "tilelang" else ascendc)(torch.float32)["gemm"]
+    gemm = (tilelang if backend == "tilelang" else ascendc)(dtype)["gemm"]
     rows, depth, columns = shape
     generator = torch.Generator().manual_seed(17)
-    states = torch.randn(rows, depth, generator=generator)
-    weight = torch.randn(depth, columns, generator=generator)
+    states = torch.randn(rows, depth, generator=generator, dtype=dtype)
+    weight = torch.randn(depth, columns, generator=generator, dtype=dtype)
     with torch.no_grad(), torch.npu.stream(torch.npu.Stream()):
         left = states.to("npu")
         right = weight.to("npu")
@@ -148,4 +162,53 @@ def test_fp32_weight_updates(backend: str, shape: tuple[int, int, int]) -> None:
             reference = states.double() @ (weight + delta).double()
             for output in outputs:
                 error = (output.cpu().double() - reference).norm() / reference.norm()
-                assert error < 2e-5
+                assert error < max(torch.finfo(dtype).eps, 2e-5)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("width", [4095, 4096, 4097])
+def test_rms_transition(operations, dtype: torch.dtype, width: int) -> None:
+    """Check true row counts, epsilon specialization and the last valid lane."""
+    generator = torch.Generator().manual_seed(103)
+    for rows, epsilon in ((1, 1e-6), (48, 1e-4), (49, 1e-6)):
+        states = torch.randn(rows, width, generator=generator, dtype=dtype)
+        weight = torch.randn(width, generator=generator, dtype=dtype)
+        states[0].zero_()
+        states[0, -1] = 0.125
+        if rows > 1:
+            states[-1].zero_()
+        expected = torch.nn.functional.rms_norm(
+            states.double(), (width,), weight.double(), eps=epsilon
+        )
+        with torch.npu.stream(torch.npu.Stream()), torch.no_grad():
+            inputs, scales = states.to("npu"), weight.to("npu")
+            result = operations["rms_norm"](inputs, scales, epsilon)
+        torch.npu.synchronize()
+        assert result.shape == states.shape and result.dtype == dtype
+        assert result.is_contiguous() and result.data_ptr() != inputs.data_ptr()
+        error = (result.cpu().double() - expected).norm(dim=1)
+        assert (error <= max(torch.finfo(dtype).eps, 2e-5) * expected.norm(dim=1)).all()
+        assert torch.equal(inputs.cpu(), states)
+        assert torch.equal(scales.cpu(), weight)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+def test_projection_reuse(operations, dtype: torch.dtype) -> None:
+    """Reuse geometry across streams with fresh and offset allocations."""
+    generator = torch.Generator().manual_seed(85)
+    outputs = []
+    for offset in (0, 0, 1):
+        states = torch.randn(16, 128, generator=generator, dtype=dtype)
+        weight = torch.randn(128 * 64 + offset, generator=generator, dtype=dtype)
+        expected = states.double() @ weight[offset:].reshape(128, 64).double()
+        with torch.npu.stream(torch.npu.Stream()), torch.no_grad():
+            left = states.to("npu")
+            right = weight.to("npu")[offset:].view(128, 64)
+            result = operations["gemm"](left, right)
+        outputs.append((left, right, result, expected))
+    torch.npu.synchronize()
+    for left, right, result, expected in outputs:
+        assert result.data_ptr() not in (left.data_ptr(), right.data_ptr())
+        assert result.dtype == dtype and result.is_contiguous()
+        error = (result.cpu().double() - expected).norm() / expected.norm()
+        assert error < max(torch.finfo(dtype).eps, 2e-5)
