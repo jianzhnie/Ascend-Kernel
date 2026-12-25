@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ascendkernel.triton.normalization import require_backend, validate_vector_input
+from ascendkernel.triton.static_launch import launch
 
 try:
     import torch
@@ -258,7 +259,20 @@ def swiglu(hidden_states: torch.Tensor) -> torch.Tensor:
     """Return values * silu(gates) with values before gates on the last axis."""
     require_backend()
     validate_activation_input(hidden_states)
-    return SwiGLUFunction.apply(hidden_states)
+    if torch.is_grad_enabled() and hidden_states.requires_grad:
+        return SwiGLUFunction.apply(hidden_states)
+    width = hidden_states.size(-1) // 2
+    output = hidden_states.new_empty((*hidden_states.shape[:-1], width))
+    rows = output.numel() // width
+    block_width = min(512, triton.next_power_of_2(width))
+    block_rows = 8
+    launch(
+        swiglu_kernel,
+        (triton.cdiv(rows, block_rows), 1, 1),
+        (hidden_states, output),
+        (rows, width, block_width, block_rows),
+    )
+    return output
 
 
 def clipped_swiglu(

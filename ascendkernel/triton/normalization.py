@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ascendkernel.triton.static_launch import launch
+
 try:
     import torch
     import triton
@@ -58,6 +60,7 @@ if triton is not None:
         epsilon: tl.constexpr,
         BLOCK_SIZE: tl.constexpr,
         BLOCK_ROWS: tl.constexpr,
+        SAVE_RMS: tl.constexpr,
     ):
         row_indices = tl.program_id(0) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
         column_indices = tl.arange(0, BLOCK_SIZE)
@@ -79,7 +82,8 @@ if triton is not None:
             normalized,
             mask=row_mask[:, None] & column_mask[None, :],
         )
-        tl.store(reciprocal_pointer + row_indices, reciprocal_rms, mask=row_mask)
+        if SAVE_RMS:
+            tl.store(reciprocal_pointer + row_indices, reciprocal_rms, mask=row_mask)
 
     @triton.jit
     def add_rms_norm_kernel(
@@ -243,6 +247,7 @@ if triton is not None:
                 epsilon,
                 BLOCK_SIZE=block_width,
                 BLOCK_ROWS=block_rows,
+                SAVE_RMS=True,
             )
             context.save_for_backward(hidden_states, weight, reciprocal_rms)
             return output
@@ -376,7 +381,22 @@ def rms_norm(
     validate_weight(weight, hidden_states)
     if epsilon < 0:
         raise ValueError("epsilon must be non-negative")
-    return RMSNormFunction.apply(hidden_states, weight, epsilon)
+    if torch.is_grad_enabled() and (
+        hidden_states.requires_grad or weight.requires_grad
+    ):
+        return RMSNormFunction.apply(hidden_states, weight, epsilon)
+    width = hidden_states.size(-1)
+    rows = hidden_states.numel() // width
+    block_width = triton.next_power_of_2(width)
+    block_rows = max(1, min(8, 8192 // block_width))
+    output = torch.empty_like(hidden_states)
+    launch(
+        rms_norm_kernel,
+        (triton.cdiv(rows, block_rows), 1, 1),
+        (hidden_states, weight, output, output),
+        (rows, width, epsilon, block_width, block_rows, False),
+    )
+    return output
 
 
 def rms_norm_without_weight(

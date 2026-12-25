@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ascendkernel.triton.static_launch import launch
+
 try:
     import torch
     import triton
@@ -451,7 +453,38 @@ def gemm(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Return left @ right with FP32 accumulation and autograd support."""
     require_backend()
     validate_matmul_inputs(left, right)
-    return GEMMFunction.apply(left, right)
+    if torch.is_grad_enabled() and (left.requires_grad or right.requires_grad):
+        return GEMMFunction.apply(left, right)
+    rows, depth = left.shape
+    columns = right.size(1)
+    output = left.new_empty((rows, columns))
+    # Keep enough independent tiles for the 256 by 512 projection.
+    side = 64 if rows * columns <= 512 * 512 else 128
+    block_rows = triton.next_power_of_2(max(16, min(side, rows)))
+    block_columns = triton.next_power_of_2(max(16, min(side, columns)))
+    block_depth = triton.next_power_of_2(max(16, min(64, depth)))
+    tiles = triton.cdiv(rows, block_rows) * triton.cdiv(columns, block_columns)
+    launch(
+        gemm_kernel,
+        (tiles, 1, 1),
+        (left, right, output),
+        (
+            rows,
+            columns,
+            depth,
+            depth,
+            columns,
+            columns,
+            0,
+            0,
+            1,
+            1,
+            block_rows,
+            block_columns,
+            block_depth,
+        ),
+    )
+    return output
 
 
 def grouped_gemm(
