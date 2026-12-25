@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from validation.release import check_task_evidence
+from benchmarks.validation.release import check_task_evidence
 
 
 def main() -> int:

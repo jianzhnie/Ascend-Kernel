@@ -9,10 +9,10 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("torch_npu")
 
-from ascendkernel.llm import host
-from validation.ascendc import candidates as ascendc
-from validation.tilelang_ascend import candidates as tilelang
-from validation.triton_ascend import candidates as triton
+from ascendkernel.core import host
+from benchmarks.validation.ascendc import candidates as ascendc
+from benchmarks.validation.tilelang import candidates as tilelang
+from benchmarks.validation.triton import candidates as triton
 
 pytestmark = pytest.mark.npu
 

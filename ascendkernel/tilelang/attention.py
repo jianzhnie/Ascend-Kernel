@@ -1,7 +1,7 @@
 """Ascend-accelerated attention operators."""
 
-from ascendkernel.llm import attention as kernels
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.ops import attention as kernels
+from ascendkernel.core.runtime import bind
 from ascendkernel.tilelang.runtime import program
 
 attention = bind(kernels.attention, program)

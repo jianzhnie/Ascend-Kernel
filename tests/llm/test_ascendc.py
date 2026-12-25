@@ -16,9 +16,9 @@ from ascendkernel import ascendc
 from ascendkernel.ascendc.runtime import capture_launches
 from benchmarks.torch_npu import main, measure_pair
 from benchmarks.triton_report import export
-from validation.ascendc import candidates
-from validation.raw_examples import Examples
-from validation.torch_npu import check_pair, local_pairs
+from benchmarks.validation.ascendc import candidates
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.torch_npu import check_pair, local_pairs
 
 pytestmark = [
     pytest.mark.npu,
@@ -93,8 +93,8 @@ def test_cube_rejects_unsupported_stride():
 @pytest.mark.skipif(find_spec("tilelang") is None, reason="requires TileLang-Ascend")
 def test_five_way_cli(tmp_path, monkeypatch):
     pytest.importorskip("triton")
-    from validation.tilelang_ascend import candidates as tilelang
-    from validation.triton_ascend import candidates as triton
+    from benchmarks.validation.tilelang import candidates as tilelang
+    from benchmarks.validation.triton import candidates as triton
 
     source = tmp_path / "gemm.jsonl"
     target = tmp_path / "gemm.csv"

@@ -7,9 +7,9 @@ import torch.distributed as distributed
 import torch.nn.functional as functional
 
 from ascendkernel.raw_torch import communication
-from validation.raw_examples import Examples
-from validation.raw_torch import check_outputs
-from validation.raw_torch.distributed import distributed_cases
+from benchmarks.validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch.distributed import distributed_cases
+from benchmarks.validation.raw_torch.examples import Examples
 
 pytestmark = pytest.mark.npu
 

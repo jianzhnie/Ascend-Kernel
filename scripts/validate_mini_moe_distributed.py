@@ -10,7 +10,7 @@ import torch.distributed as distributed
 from torch.nn.parallel import DistributedDataParallel
 
 from ascendkernel.api.mini_moe import MiniMoeConfig, MiniMoeTransformer
-from ascendkernel.distributed.communication import (
+from ascendkernel.distributed import (
     destroy_process_group,
     initialize_process_group,
     rank_environment,

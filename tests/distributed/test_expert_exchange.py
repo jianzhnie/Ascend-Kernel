@@ -6,20 +6,19 @@ import pytest
 import torch
 import torch.distributed as distributed
 
-pytest.importorskip("torch_npu")
-
-from ascendkernel.distributed.buffer import EPBuffer
-from ascendkernel.distributed.communication import (
+from ascendkernel.distributed import (
+    EPBuffer,
     destroy_process_group,
+    distributed_combine,
+    distributed_dispatch,
     initialize_process_group,
     rank_environment,
 )
-from ascendkernel.distributed.expert_parallel import (
-    distributed_combine,
-    distributed_dispatch,
-)
 
-pytestmark = pytest.mark.npu
+pytestmark = [
+    pytest.mark.npu,
+    pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun"),
+]
 
 
 def gather_tensors(tensor: torch.Tensor) -> list[torch.Tensor]:
@@ -28,7 +27,6 @@ def gather_tensors(tensor: torch.Tensor) -> list[torch.Tensor]:
     return outputs
 
 
-@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 def test_hccl_dispatch_combine_matches_global_reference() -> None:
     rank, world_size, local_rank = rank_environment()
     initialize_process_group(rank, world_size, local_rank)
@@ -133,7 +131,6 @@ def test_hccl_dispatch_combine_matches_global_reference() -> None:
     torch.npu.synchronize()
 
 
-@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 def test_hccl_empty_source_rank() -> None:
     rank, world_size, local_rank = rank_environment()
     initialize_process_group(rank, world_size, local_rank)
@@ -157,7 +154,6 @@ def test_hccl_empty_source_rank() -> None:
     torch.npu.synchronize()
 
 
-@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 def test_epbuffer_async_concurrent_microbatches() -> None:
     rank, world_size, local_rank = rank_environment()
     initialize_process_group(rank, world_size, local_rank)
@@ -230,7 +226,6 @@ def test_epbuffer_async_concurrent_microbatches() -> None:
     destroy_process_group()
 
 
-@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 @pytest.mark.parametrize("async_stream", [False, True])
 def test_epbuffer_repeated_async_microbatches(async_stream: bool) -> None:
     rank, world_size, local_rank = rank_environment()
@@ -284,7 +279,6 @@ def test_epbuffer_repeated_async_microbatches(async_stream: bool) -> None:
     destroy_process_group()
 
 
-@pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 def test_epbuffer_async_backward_matches_reference() -> None:
     rank, world_size, local_rank = rank_environment()
     initialize_process_group(rank, world_size, local_rank)

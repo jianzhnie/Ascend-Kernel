@@ -21,9 +21,9 @@ from ascendkernel.triton.llm.vector import activation, scaled_masked_softmax
 from ascendkernel.triton.matmul import bmm
 from benchmarks.torch_npu import main, measure_pair
 from benchmarks.triton_report import export
-from validation.raw_examples import Examples
-from validation.torch_npu import check_pair, local_pairs
-from validation.triton_ascend import candidates
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.torch_npu import check_pair, local_pairs
+from benchmarks.validation.triton import candidates
 
 pytestmark = pytest.mark.npu
 DTYPES = (torch.float16, torch.bfloat16, torch.float32)

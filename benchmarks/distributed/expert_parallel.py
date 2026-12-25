@@ -7,16 +7,14 @@ from pathlib import Path
 
 import torch
 
-from ascendkernel.distributed.communication import (
+from ascendkernel.distributed import (
     destroy_process_group,
+    distributed_combine,
+    distributed_dispatch,
     initialize_process_group,
     rank_environment,
 )
-from ascendkernel.distributed.expert_parallel import (
-    distributed_combine,
-    distributed_dispatch,
-)
-from validation.benchmark import measure_latency
+from benchmarks.validation.timing import measure_latency
 
 
 def main() -> int:

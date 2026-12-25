@@ -8,9 +8,9 @@ from pathlib import Path
 import torch
 
 from ascendkernel.api.k_grouped_gemm import k_grouped_gemm
-from validation.benchmark import measure_latency
-from validation.comparator import assert_numerically_close
-from validation.tolerances import BF16_GEMM_V2, BF16_LARGE_K_V1
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.timing import measure_latency
+from benchmarks.validation.tolerances import BF16_GEMM_V2, BF16_LARGE_K_V1
 
 
 def main() -> int:

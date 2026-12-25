@@ -16,8 +16,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
 
-from ascendkernel.llm.matmul import Projection
-from ascendkernel.llm.runtime import device_guard, raw_stream, torch
+from ascendkernel.core.ops.matmul import Projection
+from ascendkernel.core.runtime import device_guard, raw_stream, torch
 
 ARCH = "dav-2201"
 KINDS = (

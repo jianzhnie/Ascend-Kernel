@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from ascendkernel.api.dsa import lightning_indexer_sparse_mla
-from validation.benchmark import measure_latency
+from benchmarks.validation.timing import measure_latency
 
 
 def main() -> int:

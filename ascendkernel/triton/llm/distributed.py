@@ -2,9 +2,9 @@
 
 from functools import partial
 
-from ascendkernel.distributed import llm
+from ascendkernel.core.distributed import compositions
 from ascendkernel.triton.activation import swiglu
 from ascendkernel.triton.matmul import gemm
 
-collective_gemm = partial(llm.collective_gemm, gemm=gemm)
-expert_parallel = partial(llm.expert_parallel, gemm=gemm, swiglu=swiglu)
+collective_gemm = partial(compositions.collective_gemm, gemm=gemm)
+expert_parallel = partial(compositions.expert_parallel, gemm=gemm, swiglu=swiglu)

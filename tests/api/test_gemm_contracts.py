@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from validation.contracts.gemm import GemmContract
+from ascendkernel.core.contracts.gemm import GemmContract
 
 
 def test_contract_rejects_non_contiguous_input() -> None:

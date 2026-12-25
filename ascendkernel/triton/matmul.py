@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from ascendkernel.llm.host import projection_host
+from ascendkernel.core.host import projection_host
 from ascendkernel.triton.static_launch import cached_gemm, launch
 
 try:

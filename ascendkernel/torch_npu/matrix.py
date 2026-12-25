@@ -2,7 +2,7 @@
 
 import torch
 
-from ascendkernel.backends.grouped_gemm import CannGroupedGemmBackend
+from ascendkernel.core.dispatch.grouped_gemm import CannGroupedGemmBackend
 from ascendkernel.raw_torch.quantization import unpack_int4
 from ascendkernel.torch_npu.runtime import HALF, backend
 

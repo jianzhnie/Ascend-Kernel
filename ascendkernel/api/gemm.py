@@ -4,8 +4,8 @@ from typing import Literal
 
 import torch
 
-from ascendkernel.backends.gemm import GemmBackend, select_gemm_backend
-from validation.contracts.gemm import GemmContract
+from ascendkernel.core.contracts.gemm import GemmContract
+from ascendkernel.core.dispatch.gemm import GemmBackend, select_gemm_backend
 
 
 class UnifiedGemmFunction(torch.autograd.Function):

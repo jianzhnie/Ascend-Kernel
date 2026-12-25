@@ -5,9 +5,9 @@ import pytest
 torch = pytest.importorskip("torch")
 from ascendkernel import torch_npu as native
 from benchmarks.torch_npu import measure_pair
-from validation.raw_examples import Examples
-from validation.raw_torch import check_outputs
-from validation.torch_npu import Pair, check_pair, local_pairs
+from benchmarks.validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.torch_npu import Pair, check_pair, local_pairs
 
 DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 

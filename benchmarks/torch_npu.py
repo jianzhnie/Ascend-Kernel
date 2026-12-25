@@ -12,10 +12,10 @@ import torch
 import torch.distributed as distributed
 
 from benchmarks.raw_torch import DTYPES
-from validation.benchmark import measure_latency
-from validation.raw_examples import Examples, TensorOperation
-from validation.torch_npu import Pair, check_pair, local_pairs
-from validation.torch_npu.distributed import distributed_pairs
+from benchmarks.validation.raw_torch.examples import Examples, TensorOperation
+from benchmarks.validation.timing import measure_latency
+from benchmarks.validation.torch_npu import Pair, check_pair, local_pairs
+from benchmarks.validation.torch_npu.distributed import distributed_pairs
 
 
 def measure_pair(
@@ -203,7 +203,7 @@ def main() -> None:
         }
         if options.triton:
             from ascendkernel.triton.launch_metadata import triton_version
-            from validation.triton_ascend import candidates
+            from benchmarks.validation.triton import candidates
 
             environment.update(
                 triton_ascend=version("triton-ascend"), triton_version=triton_version
@@ -212,12 +212,14 @@ def main() -> None:
             from ascendkernel.tilelang.runtime import (
                 environment as tilelang_environment,
             )
-            from validation.tilelang_ascend import candidates as tilelang_candidates
+            from benchmarks.validation.tilelang import (
+                candidates as tilelang_candidates,
+            )
 
             environment.update(tilelang_environment())
         if options.ascendc:
             from ascendkernel.ascendc.runtime import environment as ascendc_environment
-            from validation.ascendc import candidates as ascendc_candidates
+            from benchmarks.validation.ascendc import candidates as ascendc_candidates
 
             environment.update(ascendc_environment())
         generate = distributed_pairs if multi else local_pairs

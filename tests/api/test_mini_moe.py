@@ -6,8 +6,8 @@ import pytest
 import torch
 
 from ascendkernel.api.mini_moe import MiniMoeConfig, MiniMoeTransformer
-from validation.comparator import assert_numerically_close
-from validation.tolerances import BF16_MOE_V1
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.tolerances import BF16_MOE_V1
 
 
 def check_training_checkpoint_inference(

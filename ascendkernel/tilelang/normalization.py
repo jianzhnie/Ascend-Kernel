@@ -1,7 +1,7 @@
 """Ascend-accelerated normalization operators."""
 
-from ascendkernel.llm import normalization
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.ops import normalization
+from ascendkernel.core.runtime import bind
 from ascendkernel.tilelang.runtime import program
 
 rows = bind(normalization.rows, program)

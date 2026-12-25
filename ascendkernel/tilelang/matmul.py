@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from ascendkernel.llm import matmul
-from ascendkernel.llm.host import projection_host
-from ascendkernel.llm.runtime import bind, torch
+from ascendkernel.core.host import projection_host
+from ascendkernel.core.ops import matmul
+from ascendkernel.core.runtime import bind, torch
 from ascendkernel.tilelang.runtime import program, projection_plans, recording
 
 product = bind(matmul.product, program)

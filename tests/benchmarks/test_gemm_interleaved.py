@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("torch")
 
 from benchmarks import gemm_interleaved
-from validation.benchmark import LatencyStatistics
+from benchmarks.validation.timing import LatencyStatistics
 
 
 @pytest.mark.parametrize("group", [1, 4])

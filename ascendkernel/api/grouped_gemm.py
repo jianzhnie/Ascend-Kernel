@@ -4,11 +4,11 @@ from typing import Literal
 
 import torch
 
-from ascendkernel.backends.grouped_gemm import (
+from ascendkernel.core.contracts.gemm import GroupedGemmContract
+from ascendkernel.core.dispatch.grouped_gemm import (
     GroupedGemmBackend,
     select_grouped_gemm_backend,
 )
-from validation.contracts.gemm import GroupedGemmContract
 
 
 class GroupedGemmFunction(torch.autograd.Function):

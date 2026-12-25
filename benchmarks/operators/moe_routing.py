@@ -9,7 +9,7 @@ import torch
 
 from ascendkernel.api.routing import moe_topk_route, routing_reference
 from ascendkernel.triton import moe_token_permute, moe_token_unpermute
-from validation.benchmark import measure_latency
+from benchmarks.validation.timing import measure_latency
 
 
 def main() -> int:

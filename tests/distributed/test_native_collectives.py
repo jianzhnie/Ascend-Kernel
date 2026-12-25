@@ -9,9 +9,9 @@ import pytest
 torch = pytest.importorskip("torch")
 import torch.distributed as distributed
 
-from validation.raw_examples import Examples
-from validation.torch_npu import check_pair
-from validation.torch_npu.distributed import distributed_pairs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.torch_npu import check_pair
+from benchmarks.validation.torch_npu.distributed import distributed_pairs
 
 pytestmark = pytest.mark.npu
 
@@ -40,7 +40,7 @@ def test_triton_collectives(
     device: torch.device, dtype: torch.dtype, boundary: bool
 ) -> None:
     pytest.importorskip("triton")
-    from validation.triton_ascend import candidates
+    from benchmarks.validation.triton import candidates
 
     examples = Examples(device=device, dtype=dtype, seed=2026, boundary=boundary)
     implementations = candidates(dtype)
@@ -58,8 +58,8 @@ def test_tilelang_collectives(
         pytest.skip("requires TileLang-Ascend")
     pytest.importorskip("triton")
     from ascendkernel.tilelang.runtime import capture_launches
-    from validation.tilelang_ascend import candidates as tilelang_candidates
-    from validation.triton_ascend import candidates as triton_candidates
+    from benchmarks.validation.tilelang import candidates as tilelang_candidates
+    from benchmarks.validation.triton import candidates as triton_candidates
 
     examples = Examples(device=device, dtype=dtype, seed=2026, boundary=boundary)
     tilelang = tilelang_candidates(dtype)
@@ -80,7 +80,7 @@ def test_tilelang_collectives(
 @pytest.mark.parametrize("boundary", [False, True])
 def test_ascendc_collectives(device, dtype, boundary):
     from ascendkernel.ascendc.runtime import capture_launches
-    from validation.ascendc import candidates
+    from benchmarks.validation.ascendc import candidates
 
     examples = Examples(device=device, dtype=dtype, seed=2026, boundary=boundary)
     operations = candidates(dtype)
@@ -100,7 +100,7 @@ def test_ascendc_collectives(device, dtype, boundary):
 )
 def test_ascendc_global_gradients(device, dtype, name):
     """Rank-local gradients must include contributions from remote output losses."""
-    from validation.ascendc import candidates
+    from benchmarks.validation.ascendc import candidates
 
     rank, world = distributed.get_rank(), distributed.get_world_size()
     generator = torch.Generator().manual_seed(55)

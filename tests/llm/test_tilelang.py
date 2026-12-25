@@ -16,9 +16,9 @@ from ascendkernel import ascendc, tilelang
 from ascendkernel.tilelang.runtime import capture_launches
 from benchmarks.torch_npu import main, measure_pair
 from benchmarks.triton_report import export
-from validation.raw_examples import Examples
-from validation.tilelang_ascend import candidates
-from validation.torch_npu import check_pair, local_pairs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.tilelang import candidates
+from benchmarks.validation.torch_npu import check_pair, local_pairs
 
 pytestmark = pytest.mark.npu
 requires_tilelang = pytest.mark.skipif(
@@ -45,7 +45,7 @@ DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 @requires_tilelang
 def test_four_backends(dtype: torch.dtype, boundary: bool) -> None:
     pytest.importorskip("triton")
-    from validation.triton_ascend import candidates as triton_candidates
+    from benchmarks.validation.triton import candidates as triton_candidates
 
     cases = Examples(
         device=torch.device("npu"), dtype=dtype, seed=2026, boundary=boundary
@@ -269,7 +269,7 @@ def test_invalid_inputs(backend) -> None:
 @requires_tilelang
 def test_four_way_cli_and_export(tmp_path, monkeypatch) -> None:
     pytest.importorskip("triton")
-    from validation.triton_ascend import candidates as triton_candidates
+    from benchmarks.validation.triton import candidates as triton_candidates
 
     path = tmp_path / "four.jsonl"
     monkeypatch.setattr(

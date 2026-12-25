@@ -8,9 +8,9 @@ from pathlib import Path
 import torch
 
 from ascendkernel.triton.mhc import mhc_pre_sinkhorn_premix
-from validation.benchmark import measure_latency
-from validation.comparator import assert_numerically_close
-from validation.tolerances import FP32_MHC_V1
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.timing import measure_latency
+from benchmarks.validation.tolerances import FP32_MHC_V1
 
 
 def mhc_pre_reference(

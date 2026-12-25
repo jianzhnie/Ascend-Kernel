@@ -4,7 +4,7 @@ from typing import Literal
 
 import torch
 
-from ascendkernel.backends.k_grouped_gemm import (
+from ascendkernel.core.dispatch.k_grouped_gemm import (
     KGroupedGemmBackend,
     select_k_grouped_gemm_backend,
 )

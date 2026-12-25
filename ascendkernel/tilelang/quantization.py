@@ -1,7 +1,7 @@
 """Ascend-accelerated quantization operators."""
 
-from ascendkernel.llm import quantization
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.ops import quantization
+from ascendkernel.core.runtime import bind
 from ascendkernel.tilelang.runtime import program
 
 dynamic_quant = bind(quantization.dynamic_quant, program)

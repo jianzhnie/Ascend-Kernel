@@ -5,7 +5,7 @@ from typing import Literal
 
 import torch
 
-from validation.contracts.expert_parallel import RoutingContract
+from ascendkernel.core.contracts.expert_parallel import RoutingContract
 
 
 @dataclass(frozen=True, kw_only=True)

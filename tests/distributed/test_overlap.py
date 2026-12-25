@@ -6,17 +6,22 @@ import pytest
 import torch
 import torch.distributed as distributed
 
-pytest.importorskip("torch_npu")
-
-from ascendkernel.distributed.communication import (
+from ascendkernel.distributed import (
     all_reduce_gemm_overlap_train,
     destroy_process_group,
-    gemm,
     initialize_process_group,
     rank_environment,
 )
+from ascendkernel.triton import gemm
 
-pytestmark = pytest.mark.npu
+
+def test_rank_environment_without_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RANK", "5")
+    monkeypatch.setenv("WORLD_SIZE", "8")
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    assert rank_environment() == (5, 8, 1)
 
 
 def gather_tensors(tensor: torch.Tensor) -> list[torch.Tensor]:
@@ -25,6 +30,7 @@ def gather_tensors(tensor: torch.Tensor) -> list[torch.Tensor]:
     return outputs
 
 
+@pytest.mark.npu
 @pytest.mark.skipif("RANK" not in os.environ, reason="requires torchrun")
 def test_overlap_forward_and_weight_gradient_match_global_reference() -> None:
     rank, world_size, local_rank = rank_environment()

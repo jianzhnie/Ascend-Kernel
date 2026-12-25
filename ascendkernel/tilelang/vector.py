@@ -1,7 +1,7 @@
 """Ascend-accelerated vector operators."""
 
-from ascendkernel.llm import vector
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.ops import vector
+from ascendkernel.core.runtime import bind
 from ascendkernel.tilelang.runtime import program
 
 combine = bind(vector.combine, program)

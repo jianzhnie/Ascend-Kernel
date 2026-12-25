@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from ascendkernel.api.deep_select import deep_select_topk
-from validation.benchmark import measure_latency
+from benchmarks.validation.timing import measure_latency
 
 
 def main() -> int:

@@ -6,9 +6,9 @@ torch = pytest.importorskip("torch")
 import torch.nn.functional as functional
 
 from ascendkernel import raw_torch as raw
-from validation.raw_examples import Examples
-from validation.raw_torch import check_outputs
-from validation.raw_torch.extended import FAMILIES
+from benchmarks.validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.raw_torch.extended import FAMILIES
 
 DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 

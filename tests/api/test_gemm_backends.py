@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from ascendkernel.backends.gemm import (
+from ascendkernel.core.dispatch.gemm import (
     CannGemmBackend,
     NativeGemmBackend,
     select_gemm_backend,

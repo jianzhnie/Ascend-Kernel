@@ -8,9 +8,9 @@ from pathlib import Path
 import torch
 
 from ascendkernel.api.mini_moe import MiniMoeConfig, MiniMoeTransformer
-from validation.benchmark import measure_latency
-from validation.comparator import assert_numerically_close
-from validation.tolerances import BF16_MOE_V1
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.timing import measure_latency
+from benchmarks.validation.tolerances import BF16_MOE_V1
 
 
 def main() -> int:

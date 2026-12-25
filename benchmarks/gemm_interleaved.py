@@ -14,9 +14,9 @@ from statistics import median
 import torch
 
 from benchmarks.raw_torch import DTYPES
-from validation.benchmark import BenchmarkOperation, measure_latency
-from validation.raw_examples import Examples
-from validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.timing import BenchmarkOperation, measure_latency
 
 MODULES = {
     "raw": "raw_torch",

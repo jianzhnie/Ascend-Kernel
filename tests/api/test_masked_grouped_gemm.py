@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from ascendkernel.api.masked_grouped_gemm import masked_grouped_gemm
-from validation.comparator import assert_numerically_close
-from validation.tolerances import BF16_GEMM_V2
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.tolerances import BF16_GEMM_V2
 
 
 def check_masked_grouped_gemm(

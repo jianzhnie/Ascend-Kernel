@@ -8,7 +8,6 @@ import platform
 from collections.abc import Iterator
 from dataclasses import asdict, replace
 from functools import partial
-from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,18 +18,19 @@ from triton.compiler.errors import MLIRCompilationError
 from ascendkernel import raw_torch
 from ascendkernel import torch_npu as native
 from ascendkernel.ascendc.runtime import environment as ascendc_environment
+from ascendkernel.core import host
 from ascendkernel.tilelang.runtime import environment as tilelang_environment
 from ascendkernel.triton.launch_metadata import triton_version
 from benchmarks.raw_torch import DTYPES
 from benchmarks.torch_npu import measure_pair
-from validation.ascendc import candidates as ascendc_candidates
-from validation.benchmark import measure_latency
-from validation.comparator import compare_tensors
-from validation.raw_examples import Examples
-from validation.raw_torch import check_outputs
-from validation.tilelang_ascend import candidates as tilelang_candidates
-from validation.torch_npu import Pair, local_pairs
-from validation.triton_ascend import candidates as triton_candidates
+from benchmarks.validation.ascendc import candidates as ascendc_candidates
+from benchmarks.validation.comparator import compare_tensors
+from benchmarks.validation.raw_torch import check_outputs
+from benchmarks.validation.raw_torch.examples import Examples
+from benchmarks.validation.tilelang import candidates as tilelang_candidates
+from benchmarks.validation.timing import measure_latency
+from benchmarks.validation.torch_npu import Pair, local_pairs
+from benchmarks.validation.triton import candidates as triton_candidates
 
 OPERATORS = ("gemm", "rms_norm", "swiglu")
 
@@ -144,8 +144,7 @@ def workloads(examples: Examples, profile: str) -> Iterator[Pair]:
 
 def check_gemm_host() -> None:
     """Reject accidental measurements of the portable path on an unsupported stack."""
-    module = import_module("ascendkernel.llm.host")
-    if module.gemm_host() is None:
+    if host.gemm_host() is None:
         raise RuntimeError("requested GEMM host extension is unavailable")
 
 

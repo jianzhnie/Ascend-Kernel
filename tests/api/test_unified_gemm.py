@@ -4,12 +4,12 @@ import pytest
 import torch
 
 from ascendkernel.api.gemm import gemm
-from validation.comparator import (
+from benchmarks.validation.comparator import (
     assert_numerically_close,
     compare_tensors,
 )
-from validation.inputs import make_gemm_inputs
-from validation.tolerances import BF16_GEMM_V2
+from benchmarks.validation.inputs import make_gemm_inputs
+from benchmarks.validation.tolerances import BF16_GEMM_V2
 
 
 def check_forward_and_gradients(

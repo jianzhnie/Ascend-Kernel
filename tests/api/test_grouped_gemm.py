@@ -4,13 +4,13 @@ import pytest
 import torch
 
 from ascendkernel.api.grouped_gemm import grouped_gemm
-from ascendkernel.backends.grouped_gemm import (
+from ascendkernel.core.dispatch.grouped_gemm import (
     CannGroupedGemmBackend,
     NativeGroupedGemmBackend,
     select_grouped_gemm_backend,
 )
-from validation.comparator import assert_numerically_close
-from validation.tolerances import BF16_GEMM_V2
+from benchmarks.validation.comparator import assert_numerically_close
+from benchmarks.validation.tolerances import BF16_GEMM_V2
 
 
 def check_grouped_gemm(

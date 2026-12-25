@@ -1,7 +1,7 @@
 """Ascend C operators with explicit device bindings and FP32 accumulation."""
 
 from ascendkernel.ascendc.runtime import program
-from ascendkernel.llm import (
+from ascendkernel.core.ops import (
     attention,
     matmul,
     normalization,
@@ -9,7 +9,7 @@ from ascendkernel.llm import (
     routing,
     vector,
 )
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.runtime import bind
 
 __all__ = [
     "activation",

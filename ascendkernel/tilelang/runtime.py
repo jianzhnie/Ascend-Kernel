@@ -18,8 +18,8 @@ from tempfile import NamedTemporaryFile
 from types import ModuleType
 from typing import Protocol
 
-from ascendkernel.llm.matmul import Projection
-from ascendkernel.llm.runtime import device_guard, raw_stream
+from ascendkernel.core.ops.matmul import Projection
+from ascendkernel.core.runtime import device_guard, raw_stream
 
 try:
     import torch

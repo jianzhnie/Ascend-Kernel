@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from ascendkernel.api.engram import engram_lookup
-from validation.benchmark import measure_latency
+from benchmarks.validation.timing import measure_latency
 
 
 def main() -> int:

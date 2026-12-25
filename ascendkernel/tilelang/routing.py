@@ -1,7 +1,7 @@
 """Ascend-accelerated routing operators."""
 
-from ascendkernel.llm import routing
-from ascendkernel.llm.runtime import bind
+from ascendkernel.core.ops import routing
+from ascendkernel.core.runtime import bind
 from ascendkernel.tilelang.runtime import program
 
 route_two = bind(routing.route_two, program)
