@@ -15,7 +15,7 @@ from benchmarks.raw_torch import DTYPES
 from validation.benchmark import measure_latency
 from validation.raw_examples import Examples, TensorOperation
 from validation.torch_npu import Pair, check_pair, local_pairs
-from validation.torch_npu_distributed import distributed_pairs
+from validation.torch_npu.distributed import distributed_pairs
 
 
 def measure_pair(

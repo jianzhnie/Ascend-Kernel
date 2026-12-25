@@ -13,10 +13,10 @@ import torch
 import torch.distributed as distributed
 
 from validation.benchmark import measure_latency
-from validation.raw_distributed import distributed_cases
 from validation.raw_examples import Examples
-from validation.raw_extended import FAMILIES, extended_cases
 from validation.raw_torch import BaselineCase, baseline_cases, check_outputs
+from validation.raw_torch.distributed import distributed_cases
+from validation.raw_torch.extended import FAMILIES, extended_cases
 
 DTYPES = {
     "float16": torch.float16,

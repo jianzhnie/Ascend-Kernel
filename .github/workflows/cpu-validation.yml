@@ -13,5 +13,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install torch pytest ruff
-      - run: ruff check ascendkernel/api ascendkernel/backends validation tests/test_gemm_backends.py tests/test_gemm_contracts.py tests/test_validation.py tests/test_dsa.py tests/test_deep_select.py tests/test_mini_moe.py tests/test_k_grouped_gemm.py tests/test_masked_grouped_gemm.py
-      - run: pytest -q tests/test_gemm_backends.py tests/test_gemm_contracts.py tests/test_validation.py tests/test_dsa.py tests/test_deep_select.py tests/test_mini_moe.py tests/test_k_grouped_gemm.py tests/test_masked_grouped_gemm.py
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m pytest -q -m "not npu"

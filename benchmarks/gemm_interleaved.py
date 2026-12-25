@@ -13,7 +13,6 @@ from statistics import median
 
 import torch
 
-from benchmarks.llm_tuning import PROJECTIONS, check_gemm_host, workloads
 from benchmarks.raw_torch import DTYPES
 from validation.benchmark import BenchmarkOperation, measure_latency
 from validation.raw_examples import Examples
@@ -73,6 +72,8 @@ def paired_latency(
 
 
 def main() -> None:
+    from benchmarks.llm_tuning import PROJECTIONS, check_gemm_host, workloads
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--baseline-package",

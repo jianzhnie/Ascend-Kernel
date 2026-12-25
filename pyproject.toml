@@ -33,18 +33,17 @@ dev = [
 ascend-kernel = "ascendkernel.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/jianzhnie/AscendKernel"
+Homepage = "https://github.com/jianzhnie/Ascend-Kernel"
 
 [tool.setuptools.package-data]
-"ascendkernel.llm" = ["host.cpp"]
-"ascendkernel.ascendc" = ["*.cpp", "*.h"]
-"ascendkernel.tilelang" = ["*.h"]
+"*" = ["*.cpp", "*.h"]
 
 [tool.setuptools.packages.find]
 include = ["ascendkernel*", "validation*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra"
 markers = [
     "npu: requires an Ascend NPU and the matching backend",

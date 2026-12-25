@@ -1,7 +1,7 @@
 """Validation platform tests, including deliberate numerical corruption."""
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -16,9 +16,18 @@ from validation.gradcheck import check_dense_gemm_gradients
 from validation.inputs import make_gemm_inputs
 from validation.performance import compare_latency
 from validation.release import check_task_evidence
+from validation.tolerances import BF16_GEMM_V1, BF16_GEMM_V2
 from validation.trace import AssignmentID, replay_dense_gemm_trace, validate_assignments
 
-TOLERANCE_PATH = Path("configs/tolerances/bf16_gemm.json")
+
+def test_versioned_gemm_limits(tmp_path: Path) -> None:
+    assert BF16_GEMM_V1.max_absolute_error_max == 0.05
+    assert BF16_GEMM_V2 == replace(
+        BF16_GEMM_V1, version=2, max_absolute_error_max=0.0625
+    )
+    path = tmp_path / "limits.json"
+    path.write_text(json.dumps(asdict(BF16_GEMM_V2)))
+    assert load_tolerance(path) == BF16_GEMM_V2
 
 
 def test_reference_passes_independent_fp64_gradcheck() -> None:
@@ -28,9 +37,7 @@ def test_reference_passes_independent_fp64_gradcheck() -> None:
 def test_comparator_rejects_shifted_output() -> None:
     reference = torch.ones((8, 8), dtype=torch.float64)
     with pytest.raises(AssertionError, match="relative L2"):
-        assert_numerically_close(
-            reference + 1, reference, load_tolerance(TOLERANCE_PATH)
-        )
+        assert_numerically_close(reference + 1, reference, BF16_GEMM_V1)
 
 
 def test_comparator_rejects_incorrect_input_gradient() -> None:
@@ -39,12 +46,12 @@ def test_comparator_rejects_incorrect_input_gradient() -> None:
     reference = output_gradient @ weight
     incorrect = output_gradient @ weight + 0.1
     with pytest.raises(AssertionError):
-        assert_numerically_close(incorrect, reference, load_tolerance(TOLERANCE_PATH))
+        assert_numerically_close(incorrect, reference, BF16_GEMM_V1)
 
 
 def test_comparator_handles_zero_norm_reference() -> None:
     zeros = torch.zeros((2, 3), dtype=torch.float64)
-    metrics = assert_numerically_close(zeros, zeros, load_tolerance(TOLERANCE_PATH))
+    metrics = assert_numerically_close(zeros, zeros, BF16_GEMM_V1)
     assert metrics.relative_l2 == 0
     assert metrics.cosine == 1
 
@@ -122,7 +129,7 @@ def test_evidence_generator_accepts_real_results_and_rejects_false_verified(
         task_id="T30",
         operator="deep_select_topk",
         status="VERIFIED",
-        command="pytest tests/test_deep_select.py -q",
+        command="pytest tests/api/test_deep_select.py -q",
         backend_requested="native",
         backend_actual="native",
         passed=9,
@@ -130,7 +137,7 @@ def test_evidence_generator_accepts_real_results_and_rejects_false_verified(
         skipped=0,
         required_skipped=0,
         executed=True,
-        artifacts=["tests/test_deep_select.py"],
+        artifacts=["tests/api/test_deep_select.py"],
         blockers=[],
     )
     write_evidence(report, output_path)

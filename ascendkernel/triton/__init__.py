@@ -55,14 +55,14 @@ from ascendkernel.triton.linear_attention import (
     varlen_gated_delta_rule,
     wy_fast,
 )
-from ascendkernel.triton.llm_decode import indexed_attention, mla_prolog
-from ascendkernel.triton.llm_quantization import (
+from ascendkernel.triton.llm.decode import indexed_attention, mla_prolog
+from ascendkernel.triton.llm.quantization import (
     dynamic_quant,
     quant_matmul,
     weight_only_gemm,
 )
-from ascendkernel.triton.llm_routing import route_two
-from ascendkernel.triton.llm_vector import scaled_masked_softmax
+from ascendkernel.triton.llm.routing import route_two
+from ascendkernel.triton.llm.vector import scaled_masked_softmax
 from ascendkernel.triton.loss import (
     chunk_cross_entropy,
     cross_entropy,

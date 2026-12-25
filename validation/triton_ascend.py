@@ -5,13 +5,11 @@ from functools import partial
 import torch
 
 from ascendkernel.triton import llm
-from ascendkernel.triton import llm_decode as decode
-from ascendkernel.triton import llm_quantization as quant
-from ascendkernel.triton import llm_routing as routing
-from ascendkernel.triton import llm_vector as vector
 from ascendkernel.triton.activation import swiglu
 from ascendkernel.triton.attention import flash_attention
-from ascendkernel.triton.llm_distributed import collective_gemm, expert_parallel
+from ascendkernel.triton.llm import decode, routing, vector
+from ascendkernel.triton.llm import quantization as quant
+from ascendkernel.triton.llm.distributed import collective_gemm, expert_parallel
 from ascendkernel.triton.loss import cross_entropy
 from ascendkernel.triton.matmul import bmm, gemm, grouped_gemm
 from ascendkernel.triton.mhc import sinkhorn

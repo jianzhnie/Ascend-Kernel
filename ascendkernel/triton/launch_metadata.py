@@ -11,10 +11,6 @@ from ascendkernel.triton import (
     activation,
     attention,
     attention_backward,
-    llm_decode,
-    llm_quantization,
-    llm_routing,
-    llm_vector,
     loss,
     matmul,
     mhc,
@@ -24,6 +20,7 @@ from ascendkernel.triton import (
     rope,
     sparse_attention,
 )
+from ascendkernel.triton.llm import decode, quantization, routing, vector
 
 __all__ = ["capture_launches", "triton_version"]
 
@@ -49,10 +46,10 @@ def capture_launches() -> Iterator[list[dict]]:
         activation,
         attention,
         attention_backward,
-        llm_decode,
-        llm_quantization,
-        llm_routing,
-        llm_vector,
+        decode,
+        quantization,
+        routing,
+        vector,
         loss,
         matmul,
         mhc,
