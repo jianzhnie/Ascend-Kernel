@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Protocol
 
-from ascendkernel.llm.runtime import Program, torch, validate
+from ascendkernel.llm.runtime import Program, device_guard, raw_stream, torch, validate
 
 
 def product(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
@@ -90,18 +90,24 @@ def gemm(program: Program, left: torch.Tensor, right: torch.Tensor) -> torch.Ten
     columns = right.size(1)
     transpose = columns > 65535 or (right.stride(0) == 1 and right.stride(1) == depth)
     launch = projection(program, dtype, rows, columns, depth, transpose)
-    if launch.transpose_right:
+    if transpose:
         right = right.mT
+    left, right = left.contiguous(), right.contiguous()
     output = left.new_empty((rows, columns))
-    launch(left.contiguous(), right.contiguous(), output)
+    device = left.device
+    with device_guard(device):
+        launch(
+            left.data_ptr(),
+            right.data_ptr(),
+            output.data_ptr(),
+            raw_stream(device.index),
+        )
     return output
 
 
 class Projection(Protocol):
-    transpose_right: bool
-
     def __call__(
-        self, left: torch.Tensor, right: torch.Tensor, output: torch.Tensor
+        self, left_address: int, right_address: int, output_address: int, stream: int
     ) -> None: ...
 
 
@@ -117,13 +123,18 @@ def projection(
         tile_rows = 128
     else:
         tile_rows = 64
-    # Keep the original pipeline for K=128 and other unpaired 128-wide panels.
+    # Two complete L1 panels are required before increasing the pipeline step.
     pipelined_step = 0
     if depth % 128 == 0 and columns % max(64, tile_rows) == 0:
         pipelined_step = 32 if tile_rows == 64 else 64
-        if tile_rows == 128 and dtype != "float32" and depth % 256 == 0:
+        if depth % 256 == 0 and (
+            depth >= 512 or (tile_rows == 128 and dtype != "float32")
+        ):
             pipelined_step = 128
-    return program("projection", dtype, tile_rows, transpose, pipelined_step)
+        if tile_rows == 128 and dtype != "float32" and depth % 512 == 0:
+            pipelined_step = 256
+    bind_shape = program("projection", dtype, tile_rows, transpose, pipelined_step)
+    return bind_shape(rows, columns, depth)
 
 
 def grouped_gemm(

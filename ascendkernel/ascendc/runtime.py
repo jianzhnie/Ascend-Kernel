@@ -15,6 +15,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ascendkernel.llm.matmul import Projection
 from ascendkernel.llm.runtime import device_guard, raw_stream, torch
 
 ARCH = "dav-2201"
@@ -143,6 +144,8 @@ def cube_layout(
         code = 6
     tile_columns = max(64, tile_rows)
     step = 32 if tile_rows == 64 else 64
+    if dtype in ("float16", "bfloat16") and depth >= 512 and depth % 128 == 0:
+        step = 128
     row_tiles = (rows + tile_rows - 1) // tile_rows
     column_tiles = (columns + tile_columns - 1) // tile_columns
     blocks = min(24, batch * row_tiles * column_tiles)
@@ -217,12 +220,48 @@ def vector(lib, stream, tensors, kind, parameters):
 def program(name: str, *parameters):
     """Select the device entry once per specialization, with no alternate backend."""
     lib, _ = library()
-    if name in ("point", "row", "cube", "projection"):
+    if name == "projection":
+        dtype, tile_rows, transpose, _ = parameters
+        dispatch = lib.launch_cube
+
+        def bind_projection(rows: int, columns: int, depth: int) -> Projection:
+            if max(rows * depth, depth * columns, rows * columns) >= 2**32:
+                raise ValueError("expected 32-bit addressable matrices")
+            code, launch = cube_layout(
+                rows, columns, depth, 1, False, dtype, tile_rows, transpose
+            )
+
+            def project(
+                left_address: int, right_address: int, output_address: int, stream: int
+            ) -> None:
+                status = dispatch(
+                    stream,
+                    launch.blocks,
+                    left_address,
+                    right_address,
+                    output_address,
+                    1,
+                    rows,
+                    columns,
+                    depth,
+                    code,
+                    tile_rows,
+                )
+                if status:
+                    raise RuntimeError(
+                        f"Ascend C cube_product launch failed with ACL error {status}"
+                    )
+                launches = recording.get()
+                if launches is not None:
+                    launches.append(launch)
+
+            return project
+
+        return bind_projection
+    if name in ("point", "row", "cube"):
         kind = parameters[0]
         if name == "cube":
             parameters = (kind, 128 if parameters[1] else 64, parameters[2])
-        elif name == "projection":
-            parameters = parameters[:3]
     elif name == "packed":
         kind, dtype, width, epsilon = parameters
         if not 0 < width <= (16384 if kind == "rms_norm" else 4096):
@@ -255,7 +294,7 @@ def program(name: str, *parameters):
                 )
         with device_guard(device):
             stream = raw_stream(device.index)
-            if name in ("cube", "projection"):
+            if name == "cube":
                 status, launch = cube(lib, stream, tensors, *parameters)
             elif name == "packed":
                 x, weight, result = tensors
@@ -293,6 +332,4 @@ def program(name: str, *parameters):
     run.transpose_right = name == "cube" and (
         kind in ("float32", "int8") or parameters[2]
     )
-    if name == "projection":
-        run.transpose_right = parameters[2]
     return run

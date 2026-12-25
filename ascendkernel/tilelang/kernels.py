@@ -382,6 +382,8 @@ def projection_program(
     # A partial K panel must finish clearing L1 before the copy starts.
     step = pipelined_step or (32 if tile_rows == 64 else 64)
     stages = 2 if pipelined_step else 0
+    # Both operand slots must fit in their own 64 KiB L0 buffer.
+    operand_depth = min(step, 64 if dtype == "float32" else 128)
     column_tiles = T.ceildiv(columns, tile_columns)
     right_shape = (columns, depth) if transpose else (depth, columns)
     panel_shape = (tile_columns, step) if transpose else (step, tile_columns)
@@ -408,11 +410,22 @@ def projection_program(
                 else:
                     T.copy(right[i * step, column], weights)
                 T.gemm_v0(
-                    panel, weights, accumulator, transpose_B=transpose, init=(i == 0)
+                    panel,
+                    weights,
+                    accumulator,
+                    transpose_B=transpose,
+                    init=(i == 0),
+                    kL0Size=operand_depth,
                 )
             T.copy(accumulator, result[row, column])
 
-    return Program(projection, "cube_product", (tile_rows, tile_columns, step), dtype)
+    return Program(
+        projection,
+        "cube_product",
+        (tile_rows, tile_columns, step),
+        dtype,
+        direct_float=dtype == "float32" and not transpose,
+    )
 
 
 @cache

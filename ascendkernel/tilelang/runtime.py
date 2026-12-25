@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import multiprocessing
 import time
 from collections.abc import Iterator
@@ -14,7 +15,9 @@ from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Protocol
 
+from ascendkernel.llm.matmul import Projection
 from ascendkernel.llm.runtime import device_guard, raw_stream
 
 try:
@@ -75,13 +78,30 @@ class Program:
     """Compile once per specialization and record only completed dispatches."""
 
     def __init__(
-        self, function, name: str, tile: tuple[int, ...], dtype: str = "float32"
+        self,
+        function,
+        name: str,
+        tile: tuple[int, ...],
+        dtype: str = "float32",
+        *,
+        direct_float: bool = False,
     ) -> None:
         tilelang, _ = backend()
         start = time.perf_counter()
+        flags = []
+        if direct_float:
+            _, columns, depth = tile
+            header = Path(__file__).with_name("float_panel.h")
+            flags = [
+                f"-include{header}",
+                f"-DASCENDKERNEL_PANEL_DEPTH={depth}",
+                f"-DASCENDKERNEL_PANEL_COLUMNS={columns}",
+                f"-DASCENDKERNEL_PANEL_{hashlib.sha256(header.read_bytes()).hexdigest()}",
+            ]
         self.compiled = tilelang.compile(
             function,
             target="ascendc",
+            compile_flags=flags,
             pass_configs={
                 tilelang.PassConfigKey.TL_ASCEND_AUTO_SYNC: True,
                 tilelang.PassConfigKey.TL_ASCEND_AUTO_CV_COMBINE: True,
@@ -167,6 +187,33 @@ class Launcher:
             + [ctypes.c_void_p]
         )
 
+    def bind_projection(self, rows: int, columns: int, depth: int) -> Projection:
+        """Resolve symbolic dimensions once for validated contiguous matrices."""
+        right_shape = (columns, depth) if self.transpose_right else (depth, columns)
+        shapes = ((rows, depth), right_shape, (rows, columns))
+        sizes = tuple(shapes[i][j] for i, j in self.dimensions)
+        if self.arity != 3 or len(sizes) != 3:
+            raise ValueError("expected three matrices and three symbolic dimensions")
+        first, second, third = sizes
+
+        def project(
+            left_address: int, right_address: int, output_address: int, stream: int
+        ) -> None:
+            self.dispatch(
+                left_address,
+                right_address,
+                output_address,
+                first,
+                second,
+                third,
+                stream,
+            )
+            launches = recording.get()
+            if launches is not None:
+                launches.append(self.launch)
+
+        return project
+
     def __call__(self, *tensors: torch.Tensor) -> None:
         device = tensors[0].device
         if len(tensors) != self.arity or device.type != "npu":
@@ -188,12 +235,17 @@ class Launcher:
             launches.append(self.launch)
 
 
+class ProjectionFactory(Protocol):
+    def __call__(self, rows: int, columns: int, depth: int) -> Projection: ...
+
+
 @cache
-def program(name: str, *parameters: int | str | float) -> Launcher:
-    if name == "projection" and parameters[0] == "float32":
-        parameters = (*parameters[:2], True, parameters[3])
+def program(name: str, *parameters: int | str | float) -> Launcher | ProjectionFactory:
     artifact = compiler().submit(compile_program, name, parameters).result()
     launcher = Launcher(artifact)
-    if name in ("cube", "projection") and parameters[2]:
+    if name == "projection":
+        launcher.transpose_right = parameters[2]
+        return launcher.bind_projection
+    if name == "cube" and parameters[2]:
         launcher.transpose_right = True
     return launcher
