@@ -1,406 +1,575 @@
-# CANNBot 生态调研
+# CANNBot 生态全面调研与落地指南
 
+> 核对日期：2026-12-26  
+> 目标仓库：[CANNBot 官方生态](https://gitcode.com/org/cann/cannbot/)、[CANNBot SIG 仓库清单](https://gitcode.com/cann/community/tree/master/CANN/sigs/cannbot) 及各子仓库公开 README、文档和发布页面。  
+> 说明：仓库目录、插件迁移状态、硬件支持、发行版本和 Star 数会持续变化。本文将“已从公开资料核实的事实”“设计目标”和“面向 Ascend 910C 的落地建议”分开描述，避免把规划内容写成已交付能力。
 
-## 1. 生态总览
+## 1. 先给结论
 
-CANNBot 是面向 CANN 和昇腾 NPU 开发的智能体基础设施。它由多个职责清晰的仓库组成。
+CANNBot 不是一个单独的模型，也不是只会生成代码的聊天机器人。它更像是面向 CANN 和昇腾 NPU 开发的 **Agent 基础设施层**，把任务编排、领域技能、可追溯知识、算子 DSL、统一评测和运行审计连接起来。
 
-| 仓库                | 链接                                         | 主要职责                               | 简单理解           |
-| ------------------- | -------------------------------------------- | -------------------------------------- | ------------------ |
-| `cannbot`           | <https://gitcode.com/cann/cannbot>           | Plugin、Agent、Workflow 和安装交付     | 应用入口           |
-| `cannbot-rsi`       | <https://gitcode.com/cann/cannbot-rsi>       | 递归自改进、策略、记忆、沙箱和版本演进 | 持续改进引擎       |
-| `cannbot-knowledge` | <https://gitcode.com/cann/cannbot-knowledge> | 可追溯知识卡、检索和知识治理           | 领域知识底座       |
-| `cannbot-sentry`    | <https://gitcode.com/cann/cannbot-sentry>    | Agent 运行观测、审计和评测             | 质量与可观测性系统 |
-| `cannbot-skills`    | <https://gitcode.com/cann/cannbot-skills>    | 可复用 Skill、模板、脚本和参考资料     | 能力模块仓         |
-| `cann-bench`        | <https://gitcode.com/cann/cann-bench>        | 算子生成、精度和性能评测               | 统一评测基准       |
-| `cannbot-dsl`       | <https://gitcode.com/cann/cannbot-dsl>       | 面向 Agent 的 DSL 和复杂算子示例       | 算子编程抽象层     |
+一个完整的 CANNBot 任务通常包含以下环节：
 
-## 2. 生态架构
+1. 由 `cannbot` 选择工作流和场景插件。
+2. 由 Agent 调用 `cannbot-skills` 中的设计、编码、调试和优化能力。
+3. 由 `cannbot-knowledge` 提供带来源和版本边界的 CANN 知识。
+4. 必要时使用 `cannbot-dsl` 表达复杂算子的片上存储、数据搬运和计算流程。
+5. 在真实 Ascend NPU 上编译、运行、对拍和 Profiling。
+6. 由 `cann-bench` 统一评测生成或优化结果。
+7. 由 `cannbot-sentry` 记录 Agent 行为，支持观测、捕获、审计和评测。
+8. 经过人工或自动门禁后，再把有效经验沉淀为 Skill、知识卡、模板或新的实验资产。
+
+### 1.1 一个需要特别说明的事实
+
+CANNBot 门户和 CANNBot SIG 当前公开列出的核心仓群包括 `cannbot`、`cannbot-skills`、`cannbot-knowledge`、`cannbot-dsl`、`cann-bench` 和 `cannbot-sentry`。用户提供的 `cannbot-rsi` URL 可以作为相关扩展仓纳入调研，但它目前没有出现在上述公开仓库清单中。因此，本文把 `cannbot-rsi` 标为 **实验性或关联仓**，不把未能从当前权威入口核实的目录和成熟度写成确定事实。
+
+## 2. 仓库全景
+
+| 仓库 | 当前定位 | 主要输出 | 公开资料中的状态判断 | 简单理解 |
+|---|---|---|---|---|
+| [`cannbot`](https://gitcode.com/cann/cannbot) | 应用入口、场景插件和工作流编排 | Plugin、Agent、Workflow、Hook、安装包 | 官方门户提供插件安装入口，官方插件持续迁移和合并 | 应用入口 |
+| [`cannbot-skills`](https://gitcode.com/cann/cannbot-skills) | 可复用的领域技能和工程模板 | Skill、Agent 配置、脚本、参考资料 | 已覆盖算子、图模式、Runtime、模型等方向，部分插件正迁移到 `cannbot` | 能力模块仓 |
+| [`cannbot-knowledge`](https://gitcode.com/cann/cannbot-knowledge) | 可追溯知识库和只读检索服务 | Markdown 知识卡、索引、MCP `discover/search/read_card` | 独立维护，强调来源、版本、平台和生命周期治理 | 领域知识底座 |
+| [`cannbot-dsl`](https://gitcode.com/cann/cannbot-dsl) | Agent 友好的昇腾复杂算子 DSL 与样例 | Python DSL、Host/Kernel API、算子样例、测试和 wheel | 已提供文档站、样例和 PyPI wheel，具体芯片支持须按样例元数据确认 | 算子编程抽象层 |
+| [`cann-bench`](https://gitcode.com/cann/cann-bench) | CANN 代码任务的统一评测仓 | 任务集、Golden、测例、评测器、报告和评测网站 | Season 2 当前包含 60 个算子，分为 5 个难度等级，Season 1 已归档 | 统一评测基准 |
+| [`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) | Agent 运行观测、上下文捕获、审计和评测 | Insight、CPX、Sift 及运行报告 | `insight`、`cpx` 已落地并发布，`sift` 的迁移状态需以当前仓库快照为准 | 质量与可观测性系统 |
+| [`cannbot-rsi`](https://gitcode.com/cann/cannbot-rsi) | 递归自改进相关的实验或扩展仓 | 策略、记忆、沙箱、版本演进和评测闭环 | 当前未出现在门户和 SIG 的核心仓库清单中，使用前应核对 README、分支和提交历史 | 持续改进引擎 |
+
+## 3. 生态架构
+
+### 3.1 从需求到可复用资产
 
 ```mermaid
 flowchart TB
-    U["开发者需求"]
-    APP["cannbot\n应用入口与工作流"]
-    SKILL["cannbot-skills\n可复用技能模块"]
-    KB["cannbot-knowledge\n可追溯知识库"]
-    DSL["cannbot-dsl\n算子 DSL 与示例"]
-    BENCH["cann-bench\n统一评测基准"]
-    SENTRY["cannbot-sentry\n观测、审计、评测"]
-    RSI["cannbot-rsi\n递归自改进框架"]
-    NPU["CANN / Ascend NPU\n编译、运行与性能验证"]
+    U["开发者需求"] --> APP["cannbot\n插件与工作流"]
+    APP --> EXEC["Agent 执行\n调用 Skills 与 Knowledge"]
+    EXEC --> NPU["CANN / Ascend NPU\n编译、运行、Profiling"]
+    NPU --> EVAL["cann-bench\n精度与性能评测"]
+    EXEC --> OBS["cannbot-sentry\n观测、捕获、审计"]
+    EVAL --> DEC["验收与晋级"]
+    OBS --> DEC
+    DEC --> ASSET["沉淀 Skill、知识卡、模板或版本"]
+```
 
-    U --> APP
-    APP --> SKILL
+### 3.2 三层 Agent 关系
+
+`cannbot-skills` README 将 Agent 体系解释为三层关系：
+
+```mermaid
+flowchart TB
+    P["Plugin\n应用编排层"] --> A["Agent\n角色执行层"]
+    A --> S["Skill\n知识与工程能力层"]
+    S --> R["CANN / Ascend\n工具链与真实设备"]
+```
+
+- **Plugin** 决定任务入口、角色顺序、Hook、依赖和安装方式。
+- **Agent** 承担方案设计、代码开发、代码检视、测试和性能分析等角色。
+- **Skill** 提供可复用的知识、模板、检查器和执行步骤。
+- Agent 的最终结论必须回到编译器、运行时、精度对拍和真实 NPU 结果，不能只依据模型文本判断。
+
+### 3.3 六个核心仓与一个扩展仓
+
+```mermaid
+flowchart TB
+    APP["cannbot\n编排与交付"]
+    SK["cannbot-skills\n可复用能力"]
+    KB["cannbot-knowledge\n可追溯知识"]
+    DSL["cannbot-dsl\n复杂算子表达"]
+    BENCH["cann-bench\n统一评测"]
+    SENT["cannbot-sentry\n运行质量"]
+    RSI["cannbot-rsi\n实验性自改进扩展"]
+
+    APP --> SK
     APP --> KB
     APP --> DSL
-    APP --> NPU
-    NPU --> BENCH
-    APP --> SENTRY
-    SENTRY --> RSI
+    DSL --> BENCH
+    SK --> BENCH
+    APP --> SENT
+    BENCH --> SENT
+    SENT --> RSI
     BENCH --> RSI
-    RSI --> SKILL
-    RSI --> KB
+    RSI -.候选经验.-> SK
+    RSI -.候选知识.-> KB
 ```
 
-一次完整任务的逻辑链路如下：
+虚线表示建议的反馈关系或实验性集成方向，不表示所有仓库已经提供现成的自动化接口。
 
-```text
-用户需求
-  ↓
-cannbot 选择 Plugin 和 Workflow
-  ↓
-加载 cannbot-skills 中的能力
-  ↓
-从 cannbot-knowledge 检索设计、实现和调试知识
-  ↓
-生成代码并在昇腾设备上编译运行
-  ↓
-使用 cann-bench 验证精度和性能
-  ↓
-使用 cannbot-sentry 记录和审计 Agent 行为
-  ↓
-将有效经验沉淀回 Skill、Knowledge 或 RSI 资产
-```
+## 4. 各仓库详细说明
 
-> 上述闭环是生态的目标协作方式。当前各仓库已经存在明确的 Skill、知识库和插件关系，`cannbot-rsi` 的完整自动演进闭环仍在建设中。
+### 4.1 `cannbot`：应用入口和插件编排
 
-## 3. cannbot
+### 仓库职责
 
-### 3.1 仓库定位
+官方门户将 `cannbot` 定位为把场景插件编排成工作流，并安装到不同 Agent 客户端的应用仓。它面向算子开发、性能调优、模型迁移和推理优化等场景。
 
-[`cannbot`](https://gitcode.com/cann/cannbot) 是 CANNBot 的应用仓和用户入口，负责：
-
-- 组织 Plugin
-- 编排 Agent
-- 管理 Workflow
-- 配置 Hooks
-- 管理外部依赖
-- 适配 OpenCode、Codex、Claude Code、TRAE、DSH、CodeArts
-- 构建和发布 npm 安装包
-
-`cannbot` 通过 Git submodule 锁定 `cannbot-skills` 的版本，再通过 `plugin-sources.json` 声明每个 Plugin 需要的 Skill。源码安装使用软链接，npm 发布时将 Skill 复制到自包含安装包中。
-
-### 3.2 目录结构
+### 典型目录
 
 ```text
 cannbot/
-├── plugins-official/       # 官方 Plugin
-├── plugins-community/      # 社区 Plugin
-├── script/                 # npm 工程与统一安装器
+├── plugins-official/       # 官方插件入口
+├── plugins-community/      # 社区插件入口
+├── script/                 # npm 工程、构建和统一安装器
 ├── vendor/
-│   └── cannbot-skills/     # Skill Git submodule
-├── tests/                  # 安装、构建和行为测试
-└── docs/                   # 架构和使用文档
+│   └── cannbot-skills/     # 锁定的 Skills 依赖
+├── docs/                   # 架构、工作流和安装文档
+└── tests/                  # 构建、安装和行为验证
 ```
 
-### 3.3 官方 Plugin
+不同分支和时间点可能出现 `plugins/`、`plugin-official/` 或迁移后的目录名称。实际开发应以目标分支的 README 和目录为准。
 
-| Plugin                     | 功能                                  |
-| -------------------------- | ------------------------------------- |
-| `ops-direct-invoke`        | Ascend C 直调算子开发                 |
-| `ops-direct-invoke-flash`  | 从公式、CPU 函数或文本描述生成 Kernel |
-| `ops-registry-invoke`      | 通过 ACLNN 或 GEIR 注册算子           |
-| `torch-compile`            | `npugraph_ex` 图模式配置、诊断和优化  |
-| `model-infer-optimize`     | NPU 模型迁移、精度对齐和推理性能优化  |
-| `hccl-op-generator`        | HCCL AICPU / CCU 通信算子开发         |
-| `triton-op-generator`      | Triton-Ascend 算子生成和优化          |
-| `catlass-op-generator`     | CATLASS 六阶段算子开发                |
-| `ops-perf-optimize`        | Ascend C 算子端到端性能调优           |
-| `tilelang-op-orchestrator` | TileLang 算子设计、生成、测试和调优   |
-| `pypto-op-orchestrator`    | PyPTO 算子开发、精度验证和性能调优    |
+### 官方工作流入口
 
-### 3.4 典型工作流
+官方门户当前展示的主要入口包括：
 
-```mermaid
-flowchart LR
-    A["选择 Plugin"] --> B["Agent 分析需求"]
-    B --> C["调用 Skill 和知识库"]
-    C --> D["生成或修改代码"]
-    D --> E["编译、运行和测试"]
-    E --> F["精度与性能验收"]
-```
+| 插件 | 典型任务 |
+|---|---|
+| `ops-direct-invoke` | Ascend C 直调算子开发 |
+| `ops-direct-invoke-flash` | 从公式、CPU 函数或自然语言需求生成 Ascend C 核函数 |
+| `ops-registry-invoke` | ACLNN 或 GEIR 注册型自定义算子开发 |
+| `torch-compile` | `npugraph_ex` 图模式迁移、故障诊断和性能优化 |
+| `model-infer-optimize` | 模型迁移、精度对齐和推理性能优化 |
+| `hccl-op-generator` | HCCL AICPU 或 CCU 通信算子开发 |
+| `triton-op-generator` | Triton-Ascend 算子生成和调优 |
+| `catlass-op-generator` | CATLASS 矩阵和注意力算子开发 |
+| `ops-perf-optimize` | 已有算子的性能测量、瓶颈定位和逐用例复测 |
+| `tilelang-op-orchestrator` | TileLang 算子设计、生成、测试、调优和检视 |
+| `pypto-op-orchestrator` | PyPTO 算子开发、精度验证和性能调优 |
 
-### 3.5 安装示例
+### 安装方式
 
 ```bash
-# 使用 npm 安装指定 Plugin
+# 选择一个插件并安装到 OpenCode
 npx @cannbot-plugin/cannbot@latest install \
   ops-direct-invoke \
   --tool opencode
 ```
 
-源码安装：
+源码安装通常需要递归拉取 submodule，并将插件初始化到目标项目：
 
 ```bash
 git clone --recurse-submodules --shallow-submodules \
   https://gitcode.com/cann/cannbot.git
 
-cd cannbot/plugins-official/ops-direct-invoke
-
-bash init.sh project \
-  opencode \
-  /absolute/path/to/your-project
+cd cannbot
+bash plugins-official/ops-direct-invoke/init.sh \
+  project opencode /absolute/path/to/your-project
 ```
 
-## 4. cannbot-knowledge
+安装命令会随插件迁移和安装器版本变化。第一次使用时，应先查看插件目录中的 `quickstart.md`、`init.sh` 和 `plugin-install.json`。
 
-### 4.1 仓库定位
+### 关键设计
 
-[`cannbot-knowledge`](https://gitcode.com/cann/cannbot-knowledge) 是 CANNBot 的公共领域知识底座，沉淀：
+- 通过 `plugin-sources.json` 声明插件所需的共享 Skill。
+- 源码模式可以通过软链接复用 Skill，npm 构建模式将声明的 Skill 复制到自包含发行包。
+- `plugin-install.json` 可声明外部依赖、初始化顺序和需要校验的路径。
+- 插件仓负责编排和交付，通用 Skill 和知识正文应尽量维护在独立仓库。
 
-- Ascend C API 语义和限制
-- PyPTO、TileLang、Triton 编程模型
-- 算子设计、实现和优化方法
+### 4.2 `cannbot-skills`：可复用能力仓
+
+### 当前状态
+
+`cannbot-skills` 仍是独立的 Skill 仓库，但官方 README 已明确说明，部分官方插件和社区插件正逐步迁移到 `cannbot` 应用仓统一维护。迁移后的插件由 `cannbot` 发行包提供，Skills 仓保留独立 Skill、领域目录和尚未迁移内容。
+
+### 目录结构
+
+```text
+cannbot-skills/
+├── ops/                  # 算子 Skills
+├── model/                # 模型推理和训练相关 Skills
+├── graph/                # 图模式 Skills
+├── runtime/              # Runtime Skills
+├── infra/                # 工程基础设施和协作 Skills
+├── tools/                # CANN 与端侧工具链 Skills
+├── plugins-official/     # 仍保留或冻结的官方插件入口
+├── plugins-community/    # 社区插件入口
+├── scripts/              # 安装器和仓库级工具
+├── docs/                 # 使用和架构文档
+└── tests/                # 自动化测试
+```
+
+### 能力范围
+
+- Ascend C 直调和注册型算子开发
+- CATLASS、PyPTO、TileLang 和 Triton-Ascend
+- `torch.compile` 图模式和 `npugraph_ex`
+- 模型迁移、推理优化和训练诊断
+- Runtime API 适配、工具链诊断和 GitCode 协作
+
+### 安装单个 Skill
+
+```bash
+# 浏览可用 Skill
+npx skills add https://gitcode.com/cann/cannbot-skills.git --list
+
+# 示例：安装环境检查 Skill 到 OpenCode
+npx skills add https://gitcode.com/cann/cannbot-skills.git \
+  --skill ascendc-env-check --agent opencode
+```
+
+选择完整插件安装时，优先使用 `cannbot` 的官方安装器。直接从 Skills 仓安装插件可能遇到迁移期的冻结副本或兼容性差异。
+
+### 4.3 `cannbot-knowledge`：可追溯知识底座
+
+### 它解决什么问题
+
+CANN API、芯片型号、编译器版本和算子调优经验经常存在版本差异。知识库的目标不是把聊天记录堆在一起，而是把结论写成可查询、可审计、带来源和适用边界的知识卡。
+
+适合沉淀的内容包括：
+
+- Ascend C API 的语义、参数和限制
+- PyPTO、TileLang、Triton 的编程模型
+- 算子设计、Tiling、数据搬运和同步方法
 - 编译、运行、精度和性能问题排查
-- Runtime API 选型和 CUDA API 替代分析
-- 从 Agent Trace 中提炼出的 Runbook
+- Runtime API 选型以及 CUDA API 的迁移候选
+- 从 Agent Trace 和复现实验中提炼的 Runbook
 
-知识正文必须能够追溯到官方文档、固定版本源码或可复现实验。
-
-### 4.2 知识处理流程
-
-```mermaid
-flowchart TB
-    A["官方文档\n固定版本源码\n可复现实验"]
-    B["Ingest / Producer"]
-    C["Markdown 知识卡"]
-    D["knowledge-lint"]
-    E["knowledge-query"]
-    F["cannbot / 其他 Agent"]
-
-    A --> B --> C
-    C --> D
-    C --> E --> F
-```
-
-知识卡采用 Markdown + YAML Frontmatter，参考 Open Knowledge Format。每张卡可记录：
-
-- 适用平台
-- 适用版本
-- 知识类型
-- 来源
-- 生命周期
-- 适用条件
-- 失效边界
-- Concept ID
-
-目录示例：
+### 知识目录和卡片
 
 ```text
-knowledge/
-└── ops/
-    └── ascendc/
-        └── apis/
-            └── utils_api/
-                └── cpp_stdlib/
-                    └── math_functions/
-                        └── ceil_division.md
+cannbot-knowledge/
+├── knowledge/             # 唯一的知识正文目录
+├── .agents/skills/        # Query、Ingest、Lint 和领域消费流程
+├── mcp-server/            # discover/search/read_card 只读服务
+├── docs/                  # 安装、设计和治理文档
+└── scripts/               # 索引、检查和构建脚本
 ```
 
-### 4.3 主要 Skill
+知识卡通常使用 Markdown 加 YAML Frontmatter 表达，并记录以下信息：
 
-| Skill                          | 功能                                   |
-| ------------------------------ | -------------------------------------- |
-| `knowledge-query`              | 查询知识卡并生成审计 receipt           |
-| `ascendc-api-knowledge-query`  | 按硬件平台查询 Ascend C API            |
-| `query-ascendc-capi`           | 检索 Ascend 950 C API                  |
-| `runtime-api-knowledge-query`  | 比较 CANN Runtime API 和 CUDA 候选替代 |
-| `knowledge-ingest`             | 导入来源并生成候选知识卡               |
-| `knowledge-lint`               | 检查目录、Frontmatter、来源和导航      |
-| `ops-knowledge-trace-ingest`   | 从算子开发轨迹提炼 Runbook             |
-| `model-knowledge-trace-ingest` | 从模型开发轨迹提炼优化和调试知识       |
-| `ops-knowledge-vv-ingest`      | 提取 Vector 或非 Cube Operator 卡      |
-| `ops-knowledge-cv-ingest`      | 提取 Cube、AIC 或混合算子卡            |
+- 平台和硬件
+- CANN 或工具链版本
+- 知识类型和路径 Profile
+- 来源链接或固定版本源码
+- 适用条件和失效边界
+- 生命周期状态
+- Concept ID 和相关链接
 
-仓库还提供 MCP Server，支持 `discover`、`search` 和 `read_card` 三类只读工具，可接入 Claude Desktop、Cursor 等客户端。
-
-## 5. cannbot-sentry
-
-### 5.1 仓库定位
-
-[`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) 是 CANNBot 的观测、审计和评测基础设施，关注：
-
-- Agent 实际执行了什么
-- 发送给模型的上下文是什么
-- 调用了哪些 Tool 和 Skill
-- 是否遵守声明的 Workflow
-- 生成结果是否满足质量要求
-- 不同 Skill 或版本是否带来收益
-
-### 5.2 四项能力
-
-| 能力     | 回答的问题           | 主要功能                                                    |
-| -------- | -------------------- | ----------------------------------------------------------- |
-| Observe  | 运行中发生了什么     | Token、成本、上下文、Turn、Tool、Skill 时间线和文件现场重建 |
-| Capture  | 网络上实际传输了什么 | 捕获 LLM 请求和响应，并对 API Key 脱敏                      |
-| Audit    | 是否按声明执行       | 对账 Skill、Agent、Workflow 的声明和实际行为                |
-| Evaluate | 结果质量如何         | 静态规则检查、动态 A/B、版本对比和 CI 门禁                  |
-
-### 5.3 目录结构
-
-```text
-cannbot-sentry/
-├── README.md / README-zh.md
-├── install.sh
-├── scripts/                   # 治理脚本
-├── docs/                      # 跨包文档
-└── packages/
-    ├── insight/               # 会话观测
-    ├── cpx/                   # 网关和流量捕获
-    └── sift/                  # 审计与评测
-```
-
-每个 `packages/` 子目录都可以独立安装。包之间不共享 import 和构建依赖，只通过运行时数据格式和 CLI 接口协作。
-
-### 5.4 Sentry 工作流
+### 检索闭环
 
 ```mermaid
 flowchart LR
-    A["Agent 执行任务"] --> B["Insight 记录会话"]
-    A --> C["CPX 捕获上下文"]
-    B --> D["Sift 审计流程"]
-    C --> D
-    D --> E["A/B 评测和质量报告"]
-    E --> F["CI 门禁或人工复核"]
+    A["官方文档、固定版本源码或实验"] --> B["Ingest / Producer"]
+    B --> C["Markdown 知识卡"]
+    C --> D["Lint、索引和来源检查"]
+    D --> E["discover / search"]
+    E --> F["read_card 返回正文与来源"]
 ```
 
-主要特点：
+MCP 服务提供只读的 `discover`、`search` 和 `read_card` 工具。推荐先 `discover` 确认端点、认证和索引，再 `search` 获取有效 `path`，最后使用 `read_card` 读取正文。不要手工猜测卡片路径。
 
-- 零侵入，不修改 Agent 工作流
-- 本地优先，数据默认不离开本机
-- API Key 在写入前统一脱敏
-- 支持多人隔离运行
-- 支持按时间戳重建文件现场
-- 支持 Skill 开关对比
-- 支持不同版本的 Agent 或 Skill 对比
+### 适合 Agent 的使用原则
 
-安装示例：
+1. 先确定目标芯片和 CANN 版本。
+2. 用问题、API 名称和错误信号进行检索。
+3. 读取卡片的来源和适用边界。
+4. 将卡片路径、版本和关键结论写入任务证据。
+5. 发现与实机或当前头文件不一致时，标记为待复核，不直接覆盖知识正文。
 
-```bash
-npm install -g context-insight
-npm install -g context-cpx
+### 4.4 `cannbot-dsl`：复杂算子的编程抽象层
 
-# CANNBot 品牌包
-npm install -g cannbot-insight
-npm install -g cannbot-proxy
+### 核心模型
+
+CANNBot-DSL 是面向昇腾 NPU 复杂算子的 Python DSL。公开文档提供 `@kernel`（在 Python 中通常通过 `cannbotdsl`/`cbd` 使用）来声明在 NPU AI Core 上运行的核函数，并使用 Host 侧代码组织调用和数据准备。其编程模型覆盖：
+
+- SIMD 向量编程
+- SIMT 多线程编程
+- GM、片上 Buffer 和 RingBuffer 管理
+- 数据搬运、片上存储和同步
+- AICPU、Cube、向量以及通信相关接口
+- 按需编译、预编译、加载和 wheel 打包
+
+`Buffer` 和 `RingBuffer` 的同步通常由框架根据读写关系辅助插入，但复杂流水线仍需要开发者验证数据依赖和硬件行为。
+
+### 典型样例
+
+公开样例覆盖矩阵乘、量化矩阵乘、注意力、VoxelConv、PointNet 和其他复杂算子。文档站还提供学习路径、环境准备、编程模型、API 参考、样例和发行说明。
+
+### 版本与硬件边界
+
+公开发行说明显示过 `cannbot-dsl` 0.8.x 系列，最新版本和可用 wheel 应以 PyPI、文档站和目标 CANN Toolkit 为准。部分公开样例标注 `NPU ARCH 3510`，对应 Ascend 950PR 或 950DT。不能因为 DSL 本身可安装，就推断所有样例已经适配 Ascend 910C。
+
+在 910C 上使用时，至少需要核对：
+
+- `NPU ARCH` 和编译器目标是否匹配
+- CANN Toolkit 与 DSL wheel 的版本关系
+- Host API、寄存器 API 和 Kernel 启动配置
+- Buffer、RingBuffer、同步原语在目标芯片上的实现
+- 精度、布局、性能和多核行为
+
+### 4.5 `cann-bench`：统一评测和质量标尺
+
+### 仓库职责
+
+`cann-bench` 用统一的任务描述、Golden、测例和评测器评估 AI 或 Agent 的 CANN 代码能力。官方仓库当前将 Season 2 作为主评测集，包含 60 个算子和 5 个难度等级，Season 1 的 53 个任务保留为归档。
+
+### 目录结构
+
+```text
+cann-bench/
+├── tasks/                 # 评测任务、算子规格和元数据
+├── src/                   # 评测器和评分实现
+├── examples/              # 提交工程和开发样例
+├── tests/                 # 单元、集成和一致性测试
+├── bench_lab/             # 实验和报告工具
+├── docker/                # 容器化评测环境
+├── scripts/               # 运行、打包和辅助脚本
+├── docs/                  # 规范和设计文档
+└── VERSION                # 评测版本
 ```
 
-## 6. cannbot-rsi
+### 三层评测框架
 
-### 6.1 仓库定位
+| 层次 | 内容 | 结果 |
+|---|---|---|
+| 数据层 | 任务描述、接口、Golden、公开和隐藏测例、硬件元数据 | 明确要实现什么 |
+| 评测层 | 编译/运行正确性、功能精度和性能优化 | 明确是否正确、是否够快 |
+| 应用层 | 报告、CI、排行榜和问题闭环 | 支撑模型选择、训练评估和工程改进 |
 
-[`cannbot-rsi`](https://gitcode.com/cann/cannbot-rsi) 是 CANNBot 的递归自改进框架。RSI 是 Recursive Self-Improvement 的缩写，目标是让以下资产能够经过评测后持续演进：
+性能指标使用 Hardware-Anchored Performance。候选耗时、基线耗时和硬件锚点分别对应 `T_cand`、`T_baseline` 和 `T_HW`。默认的单测例公式为：
 
-- 算子交付产物
-- Workflow
-- Skill
-- Knowledge
-- Agent 运行策略
-- RSI 自身的搜索和评估机制
+```text
+HAP_i = (T_baseline,i - T_HW,i) /
+        ((T_cand,i - T_HW,i) + (T_baseline,i - T_HW,i))
+```
 
-### 6.2 三层递归演进
+HAP 是接近硬件理论下界的性能分，不等同于相对基线加速比。
+
+### 与 CANNBot 的关系
+
+- `cannbot` 负责发起任务和组织工作流。
+- `cannbot-skills` 负责把评测前后的步骤写成可复用能力。
+- `cannbot-knowledge` 负责沉淀 API、调优和故障经验。
+- `cann-bench` 负责用固定任务和真实设备结果给出可比较证据。
+- `cannbot-sentry` 负责保留 Agent 执行轨迹，帮助分析“为什么得到这个结果”。
+
+### 4.6 `cannbot-sentry`：质量与可观测性
+
+### 四类能力
+
+| 能力 | 主要问题 | 典型产物 |
+|---|---|---|
+| Observe | Agent 运行时发生了什么 | Token、成本、上下文、Turn、Tool、Skill 时间线和文件现场 |
+| Capture | 实际发送了什么请求和响应 | 捕获的 LLM 上下文、脱敏后的凭据字段和请求记录 |
+| Audit | 是否按声明的流程执行 | Skill、Agent、Workflow 与实际行为的证据对账 |
+| Evaluate | 结果是否更好、更安全 | 静态规则、动态 A/B、版本对比、结论报告和 CI 门禁 |
+
+### 包结构和成熟度
+
+```text
+cannbot-sentry/
+├── packages/insight/      # 会话观测和现场重建
+├── packages/cpx/          # 网关旁路捕获和脱敏
+├── packages/sift/         # 审计、评测和质量判断
+├── scripts/               # 安装、测试和治理脚本
+└── docs/                  # 跨包架构和安装文档
+```
+
+公开资料显示，`insight` 和 `cpx` 已迁入并发布 npm。`sift` 的迁移和发布状态在不同公开快照中存在时间差，使用时应以当前仓库的 package README、版本号和测试结果为准。
+
+Sentry 的设计原则包括：
+
+- 零侵入，不修改 Agent 或宿主工具的核心工作流
+- 本地优先，默认不把会话数据发送到外部服务
+- API Key 在写盘前脱敏
+- 多用户场景下按用户隔离数据、凭据和端口
+- 各包尽量不共享 import 和构建依赖，仅通过运行时数据格式和 CLI 协作
+
+### 4.7 `cannbot-rsi`：递归自改进扩展
+
+### 证据边界
+
+RSI 是 CANNBot 生态的重要发展方向。昇腾社区公开活动资料提到正在探索 RSI，但当前 CANNBot 门户和 SIG 核心仓库清单没有列出 `cannbot-rsi`。因此，以下内容应视为 **能力模型和落地建议**，不能替代对该仓库当前 README、分支和测试的核对。
+
+### 建议的 RSI 闭环
 
 ```mermaid
 flowchart TB
-    M["Meta-RSI\n优化搜索、记忆筛选和评估机制"]
-    H["Harness-RSI\n优化 Workflow、Knowledge、Skill"]
-    A["Artifact-RSI\n优化具体算子或交付产物"]
-
-    M --> H --> A
-    A -->|"评测结果和运行记忆"| H
-    H -->|"策略与评估改进"| M
+    BASE["固定任务与基线"] --> GEN["生成候选实现"]
+    GEN --> RUN["隔离构建、运行和 Profiling"]
+    RUN --> SCORE["cann-bench 与回归门禁"]
+    SCORE --> MEMORY["记录代码、配置、日志和结果"]
+    MEMORY --> SELECT["筛选可复用经验"]
+    SELECT --> NEXT["更新 Skill、知识卡或搜索策略"]
+    NEXT --> GEN
 ```
 
-- **Artifact-RSI** 负责具体 Kernel、DSL 算子、Tiling 或模型实现的迭代。
-- **Harness-RSI** 负责 Workflow、Skill、Knowledge、Prompt 和检查器的迭代。
-- **Meta-RSI** 负责搜索策略、记忆筛选和评估机制本身的迭代。
+可把 RSI 任务分为三类，但不要把这些名称当作当前仓库已经实现的模块：
 
-### 6.3 核心组件
+| 层次 | 优化对象 | 需要的证据 |
+|---|---|---|
+| Artifact | Kernel、DSL 算子、Tiling 和配置 | 正确性、性能、内存和可复现日志 |
+| Harness | Workflow、Prompt、Skill、检查器和路由 | 同一任务上的成功率、成本、耗时和失败类型 |
+| Meta | 搜索策略、记忆筛选和评测机制 | 跨任务收益、回归风险和资源预算 |
 
-```text
-src/rsi/
-├── interface/       # 公开协议和 ComponentRegistry
-├── evolution/       # 批次调度、预算和断点恢复
-├── components/
-│   ├── workflow/    # Workflow IR 和执行桥接
-│   ├── sandbox/     # CPU 沙箱和远端设备桥接
-│   ├── strategy/    # Generator / Selector 策略引擎
-│   ├── memory/      # 摘要索引、外部记忆和快照
-│   └── versioning/  # Git 隔离工作区和版本晋升
-├── domains/
-│   ├── artifact/
-│   ├── harness/
-│   └── meta/
-└── cli/
-```
-
-设计重点包括：
-
-- 统一迭代协议
-- 组件注册器
-- 隔离沙箱
-- 策略生成和选择
-- 本地记忆
-- Git 工作区隔离
-- 版本管理和回滚
-- 断点恢复
-- 评测套件冻结
-
-### 6.4 当前成熟度和平台边界
-
-根据仓库 README 的路线图：
-
-- Artifact-RSI 的 Ascend Kernel 工具集已经具备纯 CPU 检查能力
-- Knowledge-RSI 已有单元测试和示例
-- Workflow 编排与回滚建议组件已经加入
-- 统一 `interface` 和 `evolution` 控制内核仍在完善
-- 完整 Harness-RSI 和 Meta-RSI 仍属于后续阶段
-
-当前平台矩阵中明确列出：
-
-| 平台                   | 状态       |
-| ---------------------- | ---------- |
-| Ascend 950PR           | 完整支持   |
-| Ascend 950DT           | 完整支持   |
-| Atlas A3 / Ascend 910B | 已实机验证 |
-| 通用 CPU               | 完整支持   |
-
-910C 没有在当前 README 平台表中单独列出。使用 `cannbot-rsi` 时，建议先补充 910C 平台探测、内存限制、编译器和工具链回归，再将结果纳入平台矩阵。
-
-## 7. 四个仓库的协作关系
+## 5. 一次完整的 CANNBot 算子开发流程
 
 ```mermaid
-sequenceDiagram
-    participant User as 开发者
-    participant Bot as cannbot
-    participant Skill as Skills
-    participant KB as Knowledge
-    participant NPU as Ascend 910C
-    participant Bench as cann-bench
-    participant Sentry as Sentry
-    participant RSI as RSI
-
-    User->>Bot: 提出算子或模型需求
-    Bot->>Skill: 加载设计、调试和性能 Skills
-    Bot->>KB: 查询 A2/A3 相关知识卡
-    Bot->>NPU: 生成、编译并运行代码
-    NPU-->>Bot: 返回精度和性能结果
-    Bot->>Bench: 执行标准化评测
-    Bot->>Sentry: 记录 Agent、Tool、Skill 和文件变更
-    Sentry-->>RSI: 提供运行轨迹和评测结果
-    RSI-->>Skill: 产生经过验证的改进版本
+flowchart TB
+    A["1. 明确需求、芯片和版本"] --> B["2. 选择插件与工作流"]
+    B --> C["3. 查询 Skills 与 Knowledge"]
+    C --> D["4. 生成或修改算子代码"]
+    D --> E["5. 本地编译、精度对拍和 Profiling"]
+    E --> F["6. cann-bench 标准化评测"]
+    F --> G["7. Sentry 审计执行证据"]
+    G --> H["8. 通过门禁后沉淀可复用资产"]
 ```
 
-> 目前最稳定的协作链路是 `cannbot → cannbot-skills → cannbot-knowledge → CANN/NPU`。`cann-bench`、`cannbot-sentry` 和 `cannbot-rsi` 可用于构建评测、审计和持续改进闭环。
+### 步骤 1：锁定环境
 
-##  参考仓库
+记录以下信息：
 
+- 芯片型号和实际 `NPU ARCH`
+- CANN Toolkit、驱动、固件和编译器版本
+- Python、PyTorch、torch_npu 和 DSL wheel 版本
+- 目标 Agent 客户端和插件版本
+- 评测集版本、任务 ID 和基线配置
+
+### 步骤 2：选择工作流
+
+| 需求 | 推荐入口 |
+|---|---|
+| Ascend C 直调 Kernel | `ops-direct-invoke` |
+| 从公式或 CPU 函数生成 Kernel | `ops-direct-invoke-flash` |
+| ACLNN/GEIR 注册型算子 | `ops-registry-invoke` |
+| Triton-Ascend | `triton-op-generator` |
+| TileLang | `tilelang-op-orchestrator` |
+| PyPTO | `pypto-op-orchestrator` |
+| 复杂矩阵、注意力或 CATLASS | `catlass-op-generator` |
+| 已有算子性能调优 | `ops-perf-optimize` |
+| `torch.compile` 图模式 | `torch-compile` |
+| 模型推理迁移和优化 | `model-infer-optimize` |
+
+### 步骤 3：先查知识，再写代码
+
+查询必须带上芯片、CANN 版本和算子场景。对关键 API 读取知识卡来源，必要时回到固定版本头文件、官方文档或小实验确认。
+
+### 步骤 4：本地验证
+
+至少执行：
+
+- 构建验证，确认没有编译器和链接错误
+- Golden 对拍，覆盖 dtype、shape、边界值和异常分支
+- 非公开尺寸或随机输入验证，避免对公开用例写死
+- Profiling，区分 Kernel 时间、Host 开销、同步和内存搬运
+- 多次运行，确认结果和性能稳定
+
+### 步骤 5：标准化评测
+
+`cann-bench` 的评测结果应至少保存：
+
+- 评测集版本和任务定义
+- 候选代码的 Git commit 或压缩包哈希
+- 设备型号和硬件元数据
+- 精度结果和失败用例
+- 性能原始结果、评分和报告
+
+### 步骤 6：审计与沉淀
+
+Sentry 记录 Agent 使用过的 Skill、Knowledge、Tool 和文件变更。只有经过正确性、性能、审计和回归门禁的经验，才适合沉淀到公共 Skill 或知识卡。
+
+## 6. Ascend 910C 落地建议
+
+### 6.1 当前公开信息能说明什么
+
+- CANNBot 的公开能力覆盖 Ascend C、PyPTO、TileLang、Triton、图模式、Runtime、模型迁移和推理优化。
+- `cannbot-skills` 的 TileLang 路径区分 Ascend 910 和 Ascend 950 工作流，但具体插件和 Skill 仍要检查目标提交。
+- CANNBot-DSL 的部分公开复杂矩阵样例标注 `NPU ARCH 3510`，即 950PR/950DT，不能直接视为 910C 支持。
+- `cann-bench` 提供统一任务和硬件锚定性能指标，但实际 Runner、任务版本和硬件元数据必须以当前评测环境为准。
+- 现有公开资料不足以证明所有 CANNBot 插件、DSL 样例和 RSI 组件已经在 910C 上端到端验证。
+
+### 6.2 推荐落地路线
+
+| 阶段 | 目标 | 验收标准 |
+|---|---|---|
+| P0 环境基线 | 固化 910C 软件和硬件版本 | 记录 `npu-smi`、Toolkit、驱动、编译器和 Python 依赖 |
+| P1 Agent 接入 | 安装 `cannbot` 和目标客户端 | 能初始化插件、Skill 和项目配置 |
+| P2 Skill 适配 | 筛选 910C 可用的 Skill | 每个 Skill 有芯片前置条件和失败处理 |
+| P3 Knowledge 治理 | 增加 910C API、内存和编译器知识卡 | 卡片包含来源、版本、平台和失效边界 |
+| P4 算子闭环 | 完成生成、构建、精度和 Profiling | 至少一个算子在 910C 上可复现 |
+| P5 Benchmark | 接入 `cann-bench` 或等价回归集 | 精度、性能、资源和日志全部归档 |
+| P6 Sentry | 保存 Agent 行为和上下文证据 | 可重建 Skill、Tool、文件和结果时间线 |
+| P7 RSI | 只晋级有证据的优化经验 | 新任务收益可复现，失败候选可回滚 |
+
+### 6.3 910C 适配时最容易踩坑的地方
+
+- 把 `NPU ARCH 3510` 样例直接拿到 910C 编译
+- 只看 DSL 能安装，没有验证 Host/Kernel API 和编译器兼容性
+- 只记录最终分数，没有保存硬件元数据和原始耗时
+- 让 Agent 根据公开测例硬编码，而没有隐藏或随机用例验证
+- 把一次成功实验直接写入公共 Knowledge，缺少版本、来源和回归证据
+- 把 Sentry 的捕获日志当作评测结论，忽略真实 NPU 的精度和性能门禁
+- 把 RSI 的策略改动和 Kernel 改动混在同一个不可回滚提交中
+
+## 7. 工程治理建议
+
+### 7.1 版本与证据
+
+每次任务建议生成一个不可变的实验记录目录：
+
+```text
+run-record/
+├── environment.json       # 芯片、驱动、Toolkit、Python 版本
+├── task.json              # 任务、评测集和输入约束
+├── source.json            # Git commit、分支和提交包哈希
+├── build.log              # 编译和安装日志
+├── correctness.json       # 精度对拍结果
+├── performance.json       # 原始耗时、Profiling 和评分
+├── sentry-trace.jsonl     # Agent、Tool、Skill 和文件轨迹
+└── decision.md            # 保留、回滚或待复核结论
+```
+
+### 7.2 安全边界
+
+- Token、API Key 和模型凭据不得写入 Skill、知识卡和公开日志。
+- Capture 组件必须在落盘前脱敏，并限制导出范围。
+- 外部知识只能作为候选输入，关键结论需要来源和版本。
+- Agent 生成的代码必须经过构建、精度和性能验证，不能以自然语言解释代替实测。
+- RSI 只能修改明确授权的工作区，必须保留 diff、评测结果和回滚点。
+
+## 8. 常见问题
+
+### CANNBot 和 CANNBench 是什么关系
+
+CANNBot 负责把需求变成可执行的 Agent 工作流，CANNBench 负责把代码结果变成可比较的评测证据。前者偏执行，后者偏测量，两者结合后才能形成可复盘的工程闭环。
+
+### `cannbot-skills` 里的插件还应该直接安装吗
+
+迁移中的官方插件应优先从 `cannbot` 应用仓安装。独立 Skill 可以继续使用 `npx skills add` 安装。具体以目标分支的迁移公告和安装助手为准。
+
+### CANNBot-DSL 是否等于 Ascend C
+
+不是。DSL 提供更高层的 Python 编程抽象和编译/打包能力，底层仍然依赖昇腾工具链和目标硬件。它与 Ascend C、TileLang、Triton 的定位不同，适合按算子类型和团队熟悉度选择。
+
+### `cannbot-rsi` 是否已经形成完整自动闭环
+
+当前公开权威入口不足以证明这一点。可以把它作为 RSI 方向的关联仓和实验入口，但必须以实际 README、测试、运行记录和可复现收益确认成熟度。
+
+## 9. 参考链接
+
+### 官方入口
+
+- [CANNBot 门户](https://gitcode.com/org/cann/cannbot/)
 - [CANNBot 应用仓](https://gitcode.com/cann/cannbot)
-- [CANNBot RSI](https://gitcode.com/cann/cannbot-rsi)
+- [CANNBot SIG](https://gitcode.com/cann/community/tree/master/CANN/sigs/cannbot)
+- [CANNBot Skills](https://gitcode.com/cann/cannbot-skills)
 - [CANNBot Knowledge](https://gitcode.com/cann/cannbot-knowledge)
 - [CANNBot Sentry](https://gitcode.com/cann/cannbot-sentry)
-- [CANNBot Skills](https://gitcode.com/cann/cannbot-skills)
-- [CANNBench](https://gitcode.com/cann/cann-bench)
 - [CANNBot DSL](https://gitcode.com/cann/cannbot-dsl)
-- [CANNBot SIG](https://gitcode.com/cann/community/tree/master/CANN/sigs/cannbot)
+- [CANNBench](https://gitcode.com/cann/cann-bench)
+- [CANNBot RSI](https://gitcode.com/cann/cannbot-rsi)
 
+### 关键文档
+
+- [cannbot 官方工作流文档](https://gitcode.com/org/cann/cannbot/docs/workflows/torch-compile.html)
+- [cannbot-skills 安装和功能清单](https://gitcode.com/cann/cannbot-skills)
+- [cannbot-knowledge MCP 工具说明](https://gitcode.com/cann/cannbot-knowledge/blob/master/mcp-server/TOOLS.md)
+- [CANNBot-DSL 文档站](https://cannbot-dsl.gitcode.com/)
+- [CANNBench 评测规范](https://gitcode.com/cann/cann-bench/tree/master/docs)
+
+## 10. 调研口径和局限
+
+- Star 数、最新版本、插件列表和硬件在线状态都属于动态信息，本文不把它们作为稳定接口。
+- CANNBot 插件正在从 `cannbot-skills` 迁移到 `cannbot`，同名目录在不同提交中可能出现冻结、删除或迁移。
+- `cannbot-sentry` 的 `sift` 包在公开快照中存在迁移时间差，使用前要读取当前包 README 和测试结果。
+- `cannbot-rsi` 未出现在当前门户和 SIG 核心清单中，本文只保留其生态定位和验证建议，不虚构未经核实的源码目录与平台矩阵。
+- Ascend 910C 适配结论必须以真实编译、精度、性能、内存和稳定性测试为准。
