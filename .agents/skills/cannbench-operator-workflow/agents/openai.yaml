@@ -1,0 +1,6 @@
+interface:
+  display_name: "CANNBot CANNBench 算子工作流"
+  short_description: "开发、验证、提交并分析昇腾算子，覆盖 CANNBench 全流程"
+  default_prompt: "请使用 $cannbench-operator-workflow 按任务契约开发并验证该昇腾算子，再说明是否具备提交条件。"
+policy:
+  allow_implicit_invocation: true
