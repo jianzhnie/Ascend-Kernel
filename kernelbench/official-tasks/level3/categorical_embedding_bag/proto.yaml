@@ -1,0 +1,53 @@
+attrs:
+- default: false
+  description: true 时对 bag 做 mean pooling，否则做 sum pooling
+  name: mean_pool
+  required: false
+  type: bool
+- default: -1
+  description: 等于该 id 的位置不参与 pooling
+  name: padding_idx
+  required: false
+  type: int
+category: Index
+description: 对 tabular 类别特征的 bag 维度执行 embedding lookup 与 sum/mean pooling
+difficulty: L3
+formula: tokens[b,f] = sum_or_mean(embedding_table[indices[b,f,:]]) + optional bias[f]
+inputs:
+- description: 类别 id bag
+  dtype:
+  - int32
+  - int64
+  name: indices
+  shape: '[B,F,K]'
+- description: embedding 表
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: embedding_table
+  shape: '[V,D]'
+- description: 可选 per-feature bias
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: bias
+  optional: true
+  shape: '[F,D] or null'
+name: CategoricalEmbeddingBag
+outputs:
+- description: 类别 token 输出
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  dtype_relation:
+    input: embedding_table
+    kind: same_as
+  name: tokens
+  shape: '[B,F,D]'
+schema: categorical_embedding_bag(Tensor indices, Tensor embedding_table, Tensor?
+  bias=None, bool mean_pool=False, int padding_idx=-1) -> Tensor tokens
+shape_support: 'indices: [B,F,K], embedding_table: [V,D], bias: [F,D] or null, tokens:
+  [B,F,D]'

@@ -1,0 +1,762 @@
+cases:
+- attrs:
+    query_start: 0
+    scaleValue: -1.0
+  case_id: 1
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 16
+    - 64
+    - 512
+  - - 1
+    - 4
+    - 512
+  - - 1
+    - 16
+    - 512
+  - - 1
+    - 16
+    - 4
+  - - 64
+  note: core-hotspot-L-2.020MiB V4-Flash-head-dim-short-prefill
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 3
+  - - -2
+    - 2
+- attrs:
+    query_start: 4095
+    scaleValue: -1.0
+  case_id: 2
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 1
+    - 128
+    - 512
+  - - 1
+    - 1024
+    - 512
+  - - 1
+    - 128
+    - 512
+  - - 1
+    - 1
+    - 1024
+  - - 128
+  note: core-hotspot-L-1.379MiB V4-Pro-head-dim-topk-decode
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 1023
+  - - -2
+    - 2
+- attrs:
+    query_start: 512
+    scaleValue: -1.0
+  case_id: 3
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 16
+    - 64
+    - 512
+  - - 1
+    - 132
+    - 512
+  - - 1
+    - 143
+    - 512
+  - - 1
+    - 16
+    - 128
+  - - 64
+  note: core-hotspot-L-2.277MiB V4-head-dim-history-chunk
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 131
+  - - -2
+    - 2
+- attrs:
+    query_start: 8192
+    scaleValue: -1.0
+  case_id: 4
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 2
+    - 1
+    - 64
+    - 512
+  - - 2
+    - 2048
+    - 512
+  - - 2
+    - 128
+    - 512
+  - - 2
+    - 1
+    - 512
+  - - 64
+  note: core-hotspot-L-4.504MiB V4-Flash-batched-decode
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 2047
+  - - -2
+    - 2
+- attrs:
+    query_start: 0
+    scaleValue: -1.0
+  case_id: 5
+  dtype:
+  - float32
+  - float32
+  - float32
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 4
+    - 1
+    - 8
+  - - 1
+    - 1
+    - 8
+  - - 1
+    - 4
+    - 8
+  - - 1
+    - 4
+    - 1
+  - - 1
+  note: core-shape-S-0.000MiB tiny-window-only-all-padding-compressed
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -1
+    - -1
+  - - -2
+    - 2
+- attrs:
+    query_start: 0
+    scaleValue: -1.0
+  case_id: 6
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 2
+    - 64
+    - 8
+    - 64
+  - - 2
+    - 16
+    - 64
+  - - 2
+    - 64
+    - 64
+  - - 2
+    - 64
+    - 16
+  - - 8
+  note: core-shape-M-0.277MiB small-prefill-batch
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 15
+  - - -2
+    - 2
+- attrs:
+    query_start: 32768
+    scaleValue: -1.0
+  case_id: 7
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 1
+    - 16
+    - 128
+  - - 1
+    - 8192
+    - 128
+  - - 1
+    - 128
+    - 128
+  - - 1
+    - 1
+    - 128
+  - - 16
+  note: core-shape-S-2.040MiB 32K-context-sparse-decode
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 8191
+  - - -2
+    - 2
+- attrs:
+    query_start: 512
+    scaleValue: -1.0
+  case_id: 8
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 64
+    - 16
+    - 128
+  - - 1
+    - 144
+    - 128
+  - - 1
+    - 191
+    - 128
+  - - 1
+    - 64
+    - 128
+  - - 16
+  note: core-shape-L-0.613MiB multi-query-shared-kv
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 143
+  - - -2
+    - 2
+- attrs:
+    query_start: 127
+    scaleValue: -1.0
+  case_id: 9
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 3
+    - 3
+    - 63
+  - - 1
+    - 32
+    - 63
+  - - 1
+    - 130
+    - 63
+  - - 1
+    - 3
+    - 31
+  - - 3
+  note: core-tail-S-0.022MiB tail-window-eviction-D63-K31
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 31
+  - - -2
+    - 2
+- attrs:
+    query_start: 130
+    scaleValue: -1.0
+  case_id: 10
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 7
+    - 5
+    - 65
+  - - 1
+    - 34
+    - 65
+  - - 1
+    - 134
+    - 65
+  - - 1
+    - 7
+    - 33
+  - - 5
+  note: core-tail-S-0.030MiB tail-query-D65-K33
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 33
+  - - -2
+    - 2
+- attrs:
+    query_start: 3
+    scaleValue: -1.0
+  case_id: 11
+  dtype:
+  - float32
+  - float32
+  - float32
+  - int32
+  - float32
+  input_shape:
+  - - 2
+    - 5
+    - 7
+    - 31
+  - - 2
+    - 2
+    - 31
+  - - 2
+    - 8
+    - 31
+  - - 2
+    - 5
+    - 3
+  - - 7
+  note: core-tail-S-0.019MiB tail-block-completion-D31
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 1
+  - - -2
+    - 2
+- attrs:
+    query_start: 128
+    scaleValue: -1.0
+  case_id: 12
+  dtype:
+  - float32
+  - float32
+  - float32
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 17
+    - 4
+    - 64
+  - - 1
+    - 36
+    - 64
+  - - 1
+    - 144
+    - 64
+  - - 1
+    - 17
+    - 32
+  - - 4
+  note: core-dtype-S-0.079MiB fp32-reference-path
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 35
+  - - -2
+    - 2
+- attrs:
+    query_start: 512
+    scaleValue: -1.0
+  case_id: 13
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 8
+    - 4
+    - 64
+  - - 1
+    - 130
+    - 64
+  - - 1
+    - 135
+    - 64
+  - - 1
+    - 8
+    - 64
+  - - 4
+  note: core-dtype-S-0.042MiB large-logits-stable-softmax
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -8
+    - 8
+  - - -8
+    - 8
+  - - -8
+    - 8
+  - - 0
+    - 129
+  - - -20
+    - 20
+- attrs:
+    query_start: 128
+    scaleValue: -1.0
+  case_id: 14
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 8
+    - 4
+    - 64
+  - - 1
+    - 34
+    - 64
+  - - 1
+    - 135
+    - 64
+  - - 1
+    - 8
+    - 32
+  - - 4
+  note: core-dtype-S-0.029MiB small-values-sink-dominance
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.001
+    - 0.001
+  - - -0.001
+    - 0.001
+  - - -0.001
+    - 0.001
+  - - 0
+    - 33
+  - - 8
+    - 12
+- attrs:
+    query_start: 127
+    scaleValue: 0.25
+  case_id: 15
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 9
+    - 2
+    - 32
+  - - 1
+    - 34
+    - 32
+  - - 1
+    - 136
+    - 32
+  - - 1
+    - 9
+    - 32
+  - - 2
+  note: core-attr-S-0.014MiB explicit-positive-scale
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 33
+  - - -2
+    - 2
+- attrs:
+    query_start: 0
+    scaleValue: -1.0
+  case_id: 16
+  dtype:
+  - float32
+  - float32
+  - float32
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 8
+    - 2
+    - 16
+  - - 1
+    - 2
+    - 16
+  - - 1
+    - 8
+    - 16
+  - - 1
+    - 8
+    - 4
+  - - 2
+  note: core-attr-S-0.003MiB zero-origin-padding
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 1
+  - - -2
+    - 2
+- attrs:
+    query_start: 3
+    scaleValue: -1.0
+  case_id: 17
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 1
+    - 2
+    - 32
+  - - 1
+    - 1
+    - 32
+  - - 1
+    - 4
+    - 32
+  - - 1
+    - 1
+    - 1
+  - - 2
+  note: core-attr-S-0.001MiB first-completed-block-visible
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 0
+  - - -2
+    - 2
+- attrs:
+    query_start: 127
+    scaleValue: -1.0
+  case_id: 18
+  dtype:
+  - float32
+  - float32
+  - float32
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 4
+    - 3
+    - 16
+  - - 1
+    - 32
+    - 16
+  - - 1
+    - 131
+    - 16
+  - - 1
+    - 4
+    - 32
+  - - 3
+  note: core-boundary-S-0.012MiB zero-query-constant-kv-analytic
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - 0
+    - 0
+  - - 1
+    - 1
+  - - 1
+    - 1
+  - - 0
+    - 31
+  - - 0
+    - 0
+- attrs:
+    query_start: 1024
+    scaleValue: -1.0
+  case_id: 19
+  dtype:
+  - float16
+  - float16
+  - float16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 16
+    - 4
+    - 64
+  - - 1
+    - 260
+    - 64
+  - - 1
+    - 143
+    - 64
+  - - 1
+    - 16
+    - 64
+  - - 4
+  note: S-float16-S16-qs1024-K260(=1040//4)/V143(=127+16)精确形状 [R:replaced vr-only
+    dup of c13]
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -2
+    - 2
+  - - -2
+    - 2
+  - - -2
+    - 2
+  - - -1
+    - -1
+  - - -5
+    - 5
+- attrs:
+    query_start: 2048
+    scaleValue: -1.0
+  case_id: 20
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - int32
+  - float32
+  input_shape:
+  - - 1
+    - 128
+    - 32
+    - 128
+  - - 1
+    - 544
+    - 128
+  - - 1
+    - 255
+    - 128
+  - - 1
+    - 128
+    - 256
+  - - 32
+  note: core-perf-L-2.320MiB bounded-union-attention-throughput
+  operator: CompressedSparseAttentionCore
+  value_range:
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - -0.3
+    - 0.3
+  - - 0
+    - 543
+  - - -2
+    - 2

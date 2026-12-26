@@ -1,0 +1,1161 @@
+cases:
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: false
+  case_id: 1
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 256
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B2L2048-H8D128Dh256-chunk512-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: false
+    use_muon: false
+  case_id: 2
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 4096
+    - 8
+  note: bfloat16-LaCT-B1L4096-H8D128Dh256-chunk2048-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 1024
+    update_first: false
+    use_muon: false
+  case_id: 3
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 4
+    - 2048
+    - 8
+    - 128
+  - - 4
+    - 2048
+    - 8
+    - 128
+  - - 4
+    - 2048
+    - 8
+    - 128
+  - - 4
+    - 8
+    - 256
+    - 128
+  - - 4
+    - 8
+    - 128
+    - 256
+  - - 4
+    - 8
+    - 256
+    - 128
+  - - 4
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B4L2048-H8D128Dh256-chunk1024-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: false
+    use_muon: false
+  case_id: 4
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 2
+    - 4096
+    - 16
+    - 128
+  - - 2
+    - 4096
+    - 16
+    - 128
+  - - 2
+    - 4096
+    - 16
+    - 128
+  - - 2
+    - 16
+    - 256
+    - 128
+  - - 2
+    - 16
+    - 128
+    - 256
+  - - 2
+    - 16
+    - 256
+    - 128
+  - - 2
+    - 4096
+    - 16
+  note: bfloat16-LaCT-B2L4096-H16D128Dh256-chunk2048-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: false
+    use_muon: false
+  case_id: 5
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 8192
+    - 8
+    - 128
+  - - 1
+    - 8192
+    - 8
+    - 128
+  - - 1
+    - 8192
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8192
+    - 8
+  note: bfloat16-LaCT-B1L8192-H8D128Dh256-chunk2048-muon0uf0-long
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: false
+  case_id: 6
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 512
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 512
+  - - 2
+    - 8
+    - 512
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B2L2048-H8D128Dh512-chunk512-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 1024
+    update_first: false
+    use_muon: false
+  case_id: 7
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 16
+    - 128
+    - 512
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 4096
+    - 16
+  note: bfloat16-LaCT-B1L4096-H16D128Dh512-chunk1024-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: true
+  case_id: 8
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 256
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B2L2048-H8D128Dh256-chunk512-muon1uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: false
+    use_muon: true
+  case_id: 9
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 4096
+    - 8
+  note: bfloat16-LaCT-B1L4096-H8D128Dh256-chunk2048-muon1uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: false
+    use_muon: true
+  case_id: 10
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 8192
+    - 16
+    - 128
+  - - 1
+    - 8192
+    - 16
+    - 128
+  - - 1
+    - 8192
+    - 16
+    - 128
+  - - 1
+    - 16
+    - 256
+    - 128
+  - - 1
+    - 16
+    - 128
+    - 256
+  - - 1
+    - 16
+    - 256
+    - 128
+  - - 1
+    - 8192
+    - 16
+  note: bfloat16-LaCT-B1L8192-H16D128Dh256-chunk2048-muon1uf0-long
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: true
+    use_muon: false
+  case_id: 11
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 256
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B2L2048-H8D128Dh256-chunk512-muon0uf1
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: true
+    use_muon: true
+  case_id: 12
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 4096
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 512
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 512
+  - - 1
+    - 8
+    - 512
+    - 128
+  - - 1
+    - 4096
+    - 8
+  note: bfloat16-LaCT-B1L4096-H8D128Dh512-chunk2048-muon1uf1
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: false
+  case_id: 13
+  dtype:
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 256
+  - - 2
+    - 8
+    - 256
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: float16-LaCT-B2L2048-H8D128Dh256-chunk512-muon0uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 1024
+    update_first: false
+    use_muon: true
+  case_id: 14
+  dtype:
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  input_shape:
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 16
+    - 256
+    - 128
+  - - 1
+    - 16
+    - 128
+    - 256
+  - - 1
+    - 16
+    - 256
+    - 128
+  - - 1
+    - 4096
+    - 16
+  note: float16-LaCT-B1L4096-H16D128Dh256-chunk1024-muon1uf0
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 2048
+    update_first: true
+    use_muon: false
+  case_id: 15
+  dtype:
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  - float16
+  input_shape:
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 2048
+    - 8
+    - 128
+  - - 2
+    - 8
+    - 512
+    - 128
+  - - 2
+    - 8
+    - 128
+    - 512
+  - - 2
+    - 8
+    - 512
+    - 128
+  - - 2
+    - 2048
+    - 8
+  note: float16-LaCT-B2L2048-H8D128Dh512-chunk2048-muon0uf1
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: false
+  case_id: 16
+  dtype:
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  input_shape:
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 2048
+    - 8
+  note: float32-LaCT-B1L2048-H8D128Dh256-chunk512-muon0uf0-highprec
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: true
+  case_id: 17
+  dtype:
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  input_shape:
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 2048
+    - 8
+  note: float32-LaCT-B1L2048-H8D128Dh256-chunk512-muon1uf0-highprec
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 1024
+    update_first: true
+    use_muon: true
+  case_id: 18
+  dtype:
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  - float32
+  input_shape:
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 16
+    - 128
+    - 512
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 4096
+    - 16
+  note: float32-LaCT-B1L4096-H16D128Dh512-chunk1024-muon1uf1-highprec
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 512
+    update_first: false
+    use_muon: false
+  case_id: 19
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 2048
+    - 8
+    - 128
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 8
+    - 128
+    - 256
+  - - 1
+    - 8
+    - 256
+    - 128
+  - - 1
+    - 2048
+    - 8
+  note: bfloat16-LaCT-B1L2048-H8D128Dh256-chunk512 realistic qkv (was q,k,v≡0)
+  operator: LactTttChunk
+  value_range:
+  - - -0.5
+    - 0.5
+  - - -0.5
+    - 0.5
+  - - -0.5
+    - 0.5
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05
+- attrs:
+    chunk_size: 1024
+    update_first: false
+    use_muon: true
+  case_id: 20
+  dtype:
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  - bfloat16
+  input_shape:
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 4096
+    - 16
+    - 128
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 16
+    - 128
+    - 512
+  - - 1
+    - 16
+    - 512
+    - 128
+  - - 1
+    - 4096
+    - 16
+  note: 原版实测核心14.6466秒、峰值4707.52MiB；B4缩至B1，保留L4096/H16/D128/Dh512/Muon/四块串行更新，batch4由c3等覆盖
+  operator: LactTttChunk
+  value_range:
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - -1
+    - 1
+  - - 0.001
+    - 0.05

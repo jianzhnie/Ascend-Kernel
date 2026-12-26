@@ -1,0 +1,164 @@
+attrs:
+- default: 1
+  name: head_num
+  required: false
+  type: int
+- default: TND
+  name: input_layout
+  required: false
+  type: string
+- default: 1.0
+  name: scale
+  required: false
+  type: float
+- default: 1.0
+  name: scale_value
+  required: false
+  type: float
+- default: 1.0
+  name: keep_prob
+  required: false
+  type: float
+- default: 511
+  name: pre_tokens
+  required: false
+  type: int
+- default: 0
+  name: next_tokens
+  required: false
+  type: int
+- default: null
+  name: inner_precise
+  required: false
+  type: int
+- default: null
+  name: actual_seq_qlen
+  required: false
+  type: int[]
+- default: null
+  name: actual_seq_kvlen
+  required: false
+  type: int[]
+- default: 3
+  name: sparse_mode
+  required: false
+  type: int
+- default: 2
+  name: sink_num
+  required: false
+  type: int
+- default: null
+  name: pse_type
+  required: false
+  type: int
+- default: ''
+  name: softmaxInLayout
+  required: false
+  type: string
+category: FusedComposite
+description: Computes original query, key and value gradients; optional rope channels
+  affect attention scores only.
+difficulty: L4
+formula: Computes original query, key and value gradients; optional rope channels
+  affect attention scores only.
+inputs:
+- description: Query tensor
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: query
+  shape: case dependent
+- description: Key tensor
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: key
+  shape: case dependent
+- description: Value tensor
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: value
+  shape: case dependent
+- description: Output gradient tensor
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: dy
+  shape: case dependent
+- description: Optional PSE tensor
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  name: pse
+  optional: true
+  shape: case dependent
+- description: Optional attention mask
+  dtype:
+  - bool
+  - uint8
+  name: atten_mask
+  optional: true
+  shape: case dependent
+- description: Optional query rope; shape follows original Q/K prefix dimensions
+  dtype:
+  - float16
+  - bfloat16
+  name: query_rope
+  optional: true
+  shape: case dependent
+- description: Optional key rope; shape follows original Q/K prefix dimensions
+  dtype:
+  - float16
+  - bfloat16
+  name: key_rope
+  optional: true
+  shape: case dependent
+name: FlashAttentionScoreGradEnhance
+outputs:
+- description: Query gradient
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  dtype_relation:
+    input: query
+    kind: same_as
+  name: dq
+  shape: case dependent
+- description: Key gradient
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  dtype_relation:
+    input: key
+    kind: same_as
+  name: dk
+  shape: case dependent
+- description: Value gradient
+  dtype:
+  - float16
+  - bfloat16
+  - float32
+  dtype_relation:
+    input: value
+    kind: same_as
+  name: dv
+  shape: case dependent
+schema: flash_attention_score_grad_enhance(Tensor query, Tensor key, Tensor value,
+  Tensor dy, int head_num, str input_layout="TND", *, Tensor? pse=None, Tensor? padding_mask=None,
+  Tensor? atten_mask=None, Tensor? softmax_max=None, Tensor? softmax_sum=None, Tensor?
+  softmax_in=None, Tensor? attention_in=None, Tensor? sink_tensor=None, Tensor? query_rope=None,
+  Tensor? key_rope=None, float scale_value=1.0, float? scale=None, float keep_prob=1.0,
+  int pre_tokens=2147483647, int next_tokens=2147483647, int inner_precise=0, Tensor?
+  prefix=None, SymInt[]? actual_seq_qlen=None, SymInt[]? actual_seq_kvlen=None, int
+  sparse_mode=0, int sink_num=0, int pse_type=1, str softmaxInLayout="", Tensor? q_start_idx=None,
+  Tensor? kv_start_idx=None) -> (Tensor dq, Tensor dk, Tensor dv)
+shape_support: TND [T,N,D] and BSND [B,S,N,D], including packed variable lengths,
+  GQA, optional rope and TND sink rows; see desc.md.

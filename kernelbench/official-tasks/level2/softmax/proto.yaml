@@ -1,0 +1,34 @@
+attrs:
+- default: -1
+  description: 计算 Softmax 的维度
+  name: dim
+  required: false
+  type: Int
+category: Normalization
+description: 沿指定维度计算 Softmax 归一化
+difficulty: L2
+formula: 'y_i = exp(x_i) / sum(exp(x_j))
+
+  '
+inputs:
+- description: 输入张量
+  dtype:
+  - float16
+  - float32
+  - bfloat16
+  name: x
+name: Softmax
+outputs:
+- description: Softmax 归一化后的张量，与输入 shape 和 dtype 相同
+  dtype:
+  - float16
+  - float32
+  - bfloat16
+  dtype_relation:
+    input: x
+    kind: same_as
+  name: y
+schema: softmax(Tensor x, int dim=-1) -> Tensor y
+shape_support: 'x (input): 任意维度张量，沿 dim 指定的维度计算 Softmax
+
+  '

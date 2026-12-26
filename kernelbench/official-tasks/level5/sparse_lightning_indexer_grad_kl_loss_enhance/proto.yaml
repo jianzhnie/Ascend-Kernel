@@ -1,0 +1,136 @@
+attrs:
+- default: 1.0
+  name: scale_value
+  required: false
+  type: float
+- default: TND
+  name: layout
+  required: false
+  type: string
+- default: null
+  name: actual_seq_lengths_query
+  required: false
+  type: int[]
+- default: null
+  name: actual_seq_lengths_key
+  required: false
+  type: int[]
+- default: 3
+  name: sparse_mode
+  required: false
+  type: int
+- default: false
+  name: deterministic
+  required: false
+  type: bool
+- default: 1
+  name: sparse_block_size
+  required: false
+  type: int
+category: FusedComposite
+description: Computes KL-loss gradients for sparse lightning indexer training.
+difficulty: L5
+formula: Computes KL-loss gradients for sparse lightning indexer training.
+inputs:
+- description: Query tensor
+  dtype:
+  - float16
+  - bfloat16
+  name: query
+  shape: case dependent
+- description: Key tensor
+  dtype:
+  - float16
+  - bfloat16
+  name: key
+  shape: case dependent
+- description: Query index tensor
+  dtype:
+  - float16
+  - bfloat16
+  name: query_index
+  shape: case dependent
+- description: Key index tensor
+  dtype:
+  - float16
+  - bfloat16
+  name: key_index
+  shape: case dependent
+- description: Weight tensor
+  dtype:
+  - float16
+  - bfloat16
+  name: weights
+  shape: case dependent
+- description: Top-k block indices
+  dtype:
+  - int32
+  name: topk_index
+  shape: case dependent
+- description: Optional softmax max tensor
+  dtype:
+  - float32
+  name: softmax_max
+  optional: true
+  shape: case dependent
+- description: Optional softmax sum tensor
+  dtype:
+  - float32
+  name: softmax_sum
+  optional: true
+  shape: case dependent
+- description: Optional query rope
+  dtype:
+  - float16
+  - bfloat16
+  name: query_rope
+  optional: true
+  shape: case dependent
+- description: Optional key rope
+  dtype:
+  - float16
+  - bfloat16
+  name: key_rope
+  optional: true
+  shape: case dependent
+name: SparseLightningIndexerGradKLLossEnhance
+outputs:
+- description: Query index gradient
+  dtype:
+  - float16
+  - bfloat16
+  dtype_relation:
+    input: query_index
+    kind: same_as
+  name: d_query_index
+  shape: case dependent
+- description: Key index gradient
+  dtype:
+  - float16
+  - bfloat16
+  dtype_relation:
+    input: key_index
+    kind: same_as
+  name: d_key_index
+  shape: case dependent
+- description: Weights gradient
+  dtype:
+  - float16
+  - bfloat16
+  dtype_relation:
+    input: weights
+    kind: same_as
+  name: d_weights
+  shape: case dependent
+- description: KL loss
+  dtype:
+  - float32
+  name: loss
+  shape: case dependent
+schema: sparse_lightning_indexer_grad_kl_loss_enhance(Tensor query, Tensor key, Tensor
+  query_index, Tensor key_index, Tensor weights, Tensor topk_index, *, Tensor? softmax_max=None,
+  Tensor? softmax_sum=None, Tensor? query_rope=None, Tensor? key_rope=None, float
+  scale_value=1.0, str layout="TND", SymInt[]? actual_seq_lengths_query=None, SymInt[]?
+  actual_seq_lengths_key=None, int sparse_mode=3, bool deterministic=True, int sparse_block_size=1)
+  -> (Tensor d_query_index, Tensor d_key_index, Tensor d_weights, Tensor loss)
+shape_support: TND and BSND; token sparse indices only (sparse_block_size=1).

@@ -1,0 +1,361 @@
+cases:
+- attrs:
+    num_segments: 1024
+  case_id: 1
+  dtype:
+  - float16
+  - int32
+  input_shape:
+  - - 1024
+    - 1024
+  - - 1024
+  note: 'S-float16-int32_ids-1M-对齐-对称小值域 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceIndexAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1
+    - 1
+  - - 0
+    - 1023
+- attrs:
+    num_segments: 2048
+  case_id: 2
+  dtype:
+  - float32
+  - int32
+  input_shape:
+  - - 2048
+    - 2048
+  - - 2048
+  note: 'M-float32-int32_ids-4M-对齐-对称小值域 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceScatterAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -2
+    - 2
+  - - 0
+    - 2047
+- attrs:
+    num_segments: 4096
+  case_id: 3
+  dtype:
+  - bfloat16
+  - int64
+  input_shape:
+  - - 4096
+    - 2048
+  - - 4096
+  note: Resource-bounded scale; input_shape=[[4096,2048],[4096]]
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -3
+    - 3
+  - - 0
+    - 4095
+- attrs:
+    num_segments: 8192
+  case_id: 4
+  dtype:
+  - int32
+  - int32
+  input_shape:
+  - - 8192
+    - 1024
+  - - 8192
+  note: Resource-bounded scale; input_shape=[[8192,1024],[8192]]
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1000
+    - 1000
+  - - 0
+    - 8191
+- attrs:
+    num_segments: 16384
+  case_id: 5
+  dtype:
+  - int64
+  - int64
+  input_shape:
+  - - 4096
+    - 1024
+  - - 4096
+  note: Resource-bounded scale; input_shape=[[4096,1024],[4096]]
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -100000
+    - 100000
+  - - 0
+    - 16383
+- attrs:
+    num_segments: 1023
+  case_id: 6
+  dtype:
+  - float16
+  - int32
+  input_shape:
+  - - 1023
+    - 1023
+  - - 1023
+  note: 'S-float16-int32_ids-1M-非对齐-对称微小值域 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceIndexAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -0.1
+    - 0.1
+  - - 0
+    - 1022
+- attrs:
+    num_segments: 1009
+  case_id: 7
+  dtype:
+  - float32
+  - int32
+  input_shape:
+  - - 1009
+    - 1021
+  - - 1009
+  note: 'S-float32-int32_ids-1M-质数非对齐-非对称小值域 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceScatterAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1
+    - 2
+  - - 0
+    - 1008
+- attrs:
+    num_segments: 1537
+  case_id: 8
+  dtype:
+  - bfloat16
+  - int32
+  input_shape:
+  - - 1537
+    - 769
+  - - 1537
+  note: 'S-bfloat16-int32_ids-1M-非对齐-非对称中值域 | baseline_kernels: ZerosLike×1 + Cast×2
+    + Sort×1 + InplaceIndexAddWithSorted×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -5
+    - 10
+  - - 0
+    - 1536
+- attrs:
+    num_segments: 363
+  case_id: 9
+  dtype:
+  - float16
+  - int32
+  input_shape:
+  - - 363
+    - 183
+    - 93
+  - - 363
+  note: Resource-bounded scale; input_shape=[[363,183,93],[363]]
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -50
+    - 100
+  - - 0
+    - 362
+- attrs:
+    num_segments: 2049
+  case_id: 10
+  dtype:
+  - float32
+  - int64
+  input_shape:
+  - - 2049
+    - 513
+  - - 2049
+  note: 'S-float32-int64_ids-1M-非对齐-float16边界值 | baseline_kernels: ZerosLike×1 + InplaceScatterAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -65504
+    - 65504
+  - - 0
+    - 2048
+- attrs:
+    num_segments: 3
+  case_id: 11
+  dtype:
+  - bfloat16
+  - int32
+  input_shape:
+  - - 3
+    - 7
+    - 13
+    - 4001
+  - - 3
+  note: 'S-bfloat16-int32_ids-1M-质数非对齐-float32边界值-4D | baseline_kernels: ZerosLike×1
+    + Cast×2 + Sort×1 + InplaceIndexAddWithSorted×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -88
+    - 88
+  - - 0
+    - 2
+- attrs:
+    num_segments: 1024
+  case_id: 12
+  dtype:
+  - float16
+  - int32
+  input_shape:
+  - - 1048589
+  - - 1048589
+  note: 'S-float16-int32_ids-1M-质数非对齐-inf特殊值-1D-v2 | baseline_kernels: ZerosLike×1
+    + Cast×1 + InplaceIndexAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -.inf
+    - .inf
+  - - 0
+    - 1023
+- attrs:
+    num_segments: 11
+  case_id: 13
+  dtype:
+  - float32
+  - int32
+  input_shape:
+  - - 11
+    - 13
+    - 17
+    - 33
+    - 67
+  - - 11
+  note: Resource-bounded scale; input_shape=[[11,13,17,33,67],[11]]
+  operator: UnsortedSegmentSum
+  value_range:
+  - - .nan
+    - .nan
+  - - 0
+    - 10
+- attrs:
+    num_segments: 11
+  case_id: 14
+  dtype:
+  - bfloat16
+  - int32
+  input_shape:
+  - - 11
+    - 7
+    - 3
+    - 13
+    - 1013
+  - - 11
+  note: 'S-bfloat16-int32_ids-3M-质数非对齐-对称小值域-5D [re-ranged from all-zero] | baseline_kernels:
+    ZerosLike×1 + Cast×2 + Sort×1 + InplaceIndexAddWithSorted×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1
+    - 1
+  - - 0
+    - 10
+- attrs:
+    num_segments: 5
+  case_id: 15
+  dtype:
+  - float32
+  - int32
+  input_shape:
+  - - 1048583
+  - - 1048583
+  note: 'S-float32-num_segments=5-1M-质数非对齐-重归约 [B:replaced num_segments=1 ids-skippable
+    degenerate] | baseline_kernels: ZerosLike×1 + Cast×1 + InplaceScatterAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -10
+    - 10
+  - - 0
+    - 4
+- attrs:
+    num_segments: 4096
+  case_id: 16
+  dtype:
+  - float16
+  - int32
+  input_shape:
+  - - 2097152
+  - - 2097152
+  note: 'M-float16-num_segments=4096-2M-对齐-多段 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceIndexAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -100
+    - 100
+  - - 0
+    - 4095
+- attrs:
+    num_segments: 512
+  case_id: 17
+  dtype:
+  - bfloat16
+  - int32
+  input_shape:
+  - - 512
+    - 2049
+  - - 512
+  note: 'S-bfloat16-int32_ids-1M-非对齐-对称微小值域 | baseline_kernels: ZerosLike×1 + Cast×2
+    + Sort×1 + InplaceIndexAddWithSorted×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -0.5
+    - 0.5
+  - - 0
+    - 511
+- attrs:
+    num_segments: 255
+  case_id: 18
+  dtype:
+  - float16
+  - int64
+  input_shape:
+  - - 255
+    - 8193
+  - - 255
+  note: 'S-float16-int64_ids-2M-非对齐-非对称小值域 | baseline_kernels: ZerosLike×1 + InplaceIndexAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1
+    - 3
+  - - 0
+    - 254
+- attrs:
+    num_segments: 4097
+  case_id: 19
+  dtype:
+  - float32
+  - int32
+  input_shape:
+  - - 4097
+    - 511
+  - - 4097
+  note: 'S-float32-int32_ids-2M-非对齐-对称大值域 | baseline_kernels: ZerosLike×1 + Cast×1
+    + InplaceScatterAdd×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -1000
+    - 1000
+  - - 0
+    - 4096
+- attrs:
+    num_segments: 2
+  case_id: 20
+  dtype:
+  - bfloat16
+  - int32
+  input_shape:
+  - - 2
+    - 511
+    - 2049
+  - - 2
+  note: 'S-bfloat16-int32_ids-2M-非对齐-非对称中值域-3D | baseline_kernels: ZerosLike×1 + Cast×2
+    + Sort×1 + InplaceIndexAddWithSorted×1'
+  operator: UnsortedSegmentSum
+  value_range:
+  - - -3
+    - 6
+  - - 0
+    - 1

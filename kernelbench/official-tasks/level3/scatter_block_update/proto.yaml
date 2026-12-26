@@ -1,0 +1,41 @@
+attrs: []
+category: IndexGather
+description: ScatterBlockUpdate算子
+difficulty: L3
+formula: scatter_block_update(...) -> Tensor input
+inputs:
+- description: 输入张量input
+  dtype:
+  - bfloat16
+  - float16
+  - float32
+  - int8
+  name: input
+- description: 输入张量indices
+  dtype:
+  - int32
+  - int64
+  name: indices
+- description: 输入张量update
+  dtype:
+  - bfloat16
+  - float16
+  - float32
+  - int8
+  name: update
+name: ScatterBlockUpdate
+outputs:
+- description: 输出张量input
+  dtype:
+  - bfloat16
+  - float16
+  - float32
+  - int8
+  dtype_relation:
+    input: input
+    kind: same_as
+  inplace_of: input
+  name: input
+schema: scatter_block_update(Tensor input, Tensor indices, Tensor update) -> Tensor
+  input
+shape_support: 输入ND格式

@@ -1,0 +1,462 @@
+cases:
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 1
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 32
+    - 1024
+  - - 8192
+    - 1024
+  - - 32
+  note: balance=light; T=32, H=1024, V=8192
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 8191
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 2
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 128
+    - 1024
+  - - 8192
+    - 1024
+  - - 128
+  note: balance=light; T=128, H=1024, V=8192
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 8191
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 3
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 1024
+    - 1024
+  - - 8192
+    - 1024
+  - - 1024
+  note: balance=medium; T=1024, H=1024, V=8192
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 8191
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 4
+  dtype:
+  - float16
+  - float16
+  - int32
+  input_shape:
+  - - 64
+    - 256
+  - - 4096
+    - 256
+  - - 64
+  note: balance=light; T=64, H=256, V=4096
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 4095
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 5
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 64
+    - 256
+  - - 4096
+    - 256
+  - - 64
+  note: balance=light; T=64, H=256, V=4096
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 4095
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 6
+  dtype:
+  - float16
+  - float16
+  - int32
+  input_shape:
+  - - 256
+    - 1024
+  - - 32000
+    - 1024
+  - - 256
+  note: balance=medium; T=256, H=1024, V=32000
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 31999
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 7
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 128
+    - 1024
+  - - 128256
+    - 1024
+  - - 128
+  note: balance=medium; T=128, H=1024, V=128256
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 128255
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 8
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 256
+    - 1024
+  - - 128256
+    - 1024
+  - - 256
+  note: balance=medium; T=256, H=1024, V=128256
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 128255
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 9
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 128
+    - 1024
+  - - 129280
+    - 1024
+  - - 128
+  note: balance=medium; T=128, H=1024, V=129280
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 129279
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 10
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 256
+    - 1024
+  - - 129280
+    - 1024
+  - - 256
+  note: balance=medium; T=256, H=1024, V=129280
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 129279
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 11
+  dtype:
+  - float32
+  - float32
+  - int32
+  input_shape:
+  - - 256
+    - 1024
+  - - 32000
+    - 1024
+  - - 256
+  note: balance=medium; T=256, H=1024, V=32000
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 31999
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 12
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 256
+    - 4096
+  - - 32000
+    - 4096
+  - - 256
+  note: balance=medium; T=256, H=4096, V=32000
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 31999
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 13
+  dtype:
+  - float32
+  - float32
+  - int32
+  input_shape:
+  - - 512
+    - 4096
+  - - 32000
+    - 4096
+  - - 512
+  note: balance=large; T=512, H=4096, V=32000
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 31999
+- attrs:
+    ignore_index: 0
+    reduction: mean
+  case_id: 14
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 129
+    - 1024
+  - - 8192
+    - 1024
+  - - 129
+  note: balance=boundary; T=129, H=1024, V=8192; partial ignored labels and token
+    chunk tail
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 1
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 15
+  dtype:
+  - float16
+  - float16
+  - int32
+  input_shape:
+  - - 512
+    - 1792
+  - - 129280
+    - 1792
+  - - 512
+  note: balance=large; T=512, H=1792, V=129280
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 129279
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 16
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 512
+    - 1024
+  - - 152064
+    - 1024
+  - - 512
+  note: balance=large; T=512, H=1024, V=152064
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 152063
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 17
+  dtype:
+  - float32
+  - float32
+  - int32
+  input_shape:
+  - - 128
+    - 512
+  - - 8192
+    - 512
+  - - 128
+  note: balance=light; T=128, H=512, V=8192
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 8191
+- attrs:
+    ignore_index: -100
+    reduction: mean
+  case_id: 18
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 64
+    - 512
+  - - 4096
+    - 512
+  - - 64
+  note: balance=light; T=64, H=512, V=4096
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 4095
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 19
+  dtype:
+  - float16
+  - float16
+  - int32
+  input_shape:
+  - - 129
+    - 1023
+  - - 8193
+    - 1023
+  - - 129
+  note: balance=boundary; T=129, H=1023, V=8193; token/hidden/vocabulary tails
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 8192
+- attrs:
+    ignore_index: -100
+    reduction: sum
+  case_id: 20
+  dtype:
+  - bfloat16
+  - bfloat16
+  - int32
+  input_shape:
+  - - 384
+    - 2048
+  - - 128256
+    - 2048
+  - - 384
+  note: balance=large; T=384, H=2048, V=128256
+  operator: LinearCrossEntropy
+  value_range:
+  - - -1
+    - 1
+  - - -0.02
+    - 0.02
+  - - 0
+    - 128255

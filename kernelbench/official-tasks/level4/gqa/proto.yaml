@@ -1,0 +1,54 @@
+attrs:
+- default: -1.0
+  description: 有限缩放因子，<=0 时自动使用 1/sqrt(D)
+  name: scaleValue
+  required: false
+  type: float
+- default: false
+  description: 是否启用因果掩码（右下角对齐），True 时仅计算 attention 矩阵中 j <= i + (S_kv - S) 的位置
+  name: is_causal
+  required: false
+  type: bool
+category: FusedComposite
+description: 分组查询注意力 (Grouped Query Attention)，多个 query head 共享一组 KV head，对已分头的 Q/K/V
+  执行注意力计算
+difficulty: L4
+formula: '扩展 KV heads 匹配 Q heads（每个 KV head 重复 N_q/N_kv 次）
+
+  y = softmax(Q @ K_expanded^T * scaleValue) @ V_expanded
+
+  '
+inputs:
+- description: 查询张量（已分头），N_q 个 query head
+  dtype:
+  - float16
+  - bfloat16
+  name: query
+  shape: '[B, S, N_q, D]'
+- description: 键张量（已分头），N_kv 个 KV head
+  dtype:
+  - float16
+  - bfloat16
+  name: key
+  shape: '[B, S_kv, N_kv, D]'
+- description: 值张量（已分头），N_kv 个 KV head
+  dtype:
+  - float16
+  - bfloat16
+  name: value
+  shape: '[B, S_kv, N_kv, D]'
+name: GQA
+outputs:
+- description: 注意力输出张量
+  dtype:
+  - float16
+  - bfloat16
+  dtype_relation:
+    input: query
+    kind: same_as
+  name: y
+  shape: '[B, S, N_q, D]'
+schema: gqa(Tensor query, Tensor key, Tensor value, float scaleValue=-1.0, bool is_causal=False)
+  -> Tensor y
+shape_support: query [B, S, N_q, D]，key/value [B, S_kv, N_kv, D]，N_q % N_kv == 0；is_causal=True
+  要求 S <= S_kv
