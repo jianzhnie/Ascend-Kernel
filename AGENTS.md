@@ -4,7 +4,7 @@ Read [.agents/skills/code-review/coding-style.md](.agents/skills/code-review/cod
 
 For kernel optimization design, performance analysis, or rewrite review, see [AI Infra optimization](.agents/skills/ai-infra-optimization/SKILL.md) for algebraic checks, Ascend scheduling tradeoffs, and measurement examples.
 
-For operator development with the CANNBot ecosystem followed by CANNBench submission, scoring, and leaderboard comparison, see [CANNBot CANNBench operator workflow](.agents/skills/cannbot-cannbench-operator/SKILL.md).
+For operator development with the CANNBot ecosystem followed by CANNBench submission, scoring, and leaderboard comparison, see [CANNBot CANNBench operator workflow](.agents/skills/cannbench-operator-workflow/SKILL.md).
 
 For every kernel change:
 
