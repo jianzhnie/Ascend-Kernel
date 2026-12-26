@@ -1,6 +1,6 @@
 # CANNBench CLI 接入指南
 
-> 来源：[CANNBench CLI 接入指南](https://cannbench.com/docs/cli)  
+> 来源：[CANNBench CLI 接入指南](https://cannbench.com/docs/cli)
 > 整理日期：2026-12-26
 
 ## 1. 适用场景

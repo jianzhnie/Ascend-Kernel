@@ -1,6 +1,6 @@
 # CANNBench 提交校验与评测约束
 
-> 来源：[CANNBench 提交校验与评测约束](https://cannbench.com/docs/submission-validation)  
+> 来源：[CANNBench 提交校验与评测约束](https://cannbench.com/docs/submission-validation)
 > 整理日期：2026-12-26
 
 ## 1. 文档概要

@@ -1,6 +1,6 @@
 # CANNBench 榜单方案与聚合规则
 
-> 来源：[CANNBench 榜单方案与聚合规则](https://cannbench.com/docs/leaderboard)  
+> 来源：[CANNBench 榜单方案与聚合规则](https://cannbench.com/docs/leaderboard)
 > 整理日期：2026-12-26
 
 ## 1. 规则概览

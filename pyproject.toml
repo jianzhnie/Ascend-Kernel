@@ -52,6 +52,7 @@ markers = [
 
 [tool.ruff]
 line-length = 88
+exclude = ["kernelbench/official-tasks"]
 target-version = "py310"
 
 [tool.ruff.lint]

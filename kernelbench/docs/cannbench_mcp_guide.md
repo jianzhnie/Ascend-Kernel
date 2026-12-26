@@ -1,20 +1,8 @@
-# CANNBench 文档首页整理
+# BenchSite MCP 接入指南
 
-> 来源：[CANNBench 文档首页](https://cannbench.com/docs)  
+> 来源：[BenchSite MCP 接入指南](https://cannbench.com/docs/mcp)
 > 整理日期：2026-12-26
 
-## 1. 文档导航
-
-CANNBench 文档页面主要包含以下内容：
-
-| 文档 | 入口 | 主要内容 |
-|---|---|---|
-| 提交校验 | [submission-validation](https://cannbench.com/docs/submission-validation) | ZIP 资源、路径、布局、版本、算子选择和安全扫描 |
-| MCP 接入 | [docs](https://cannbench.com/docs) | 面向 AI Agent 的评测提交、状态查询和结果获取 |
-| CLI 接入 | [cli](https://cannbench.com/docs/cli) | 使用 Bash、`curl` 和 REST API 提交及轮询 |
-| 榜单规则 | [leaderboard](https://cannbench.com/docs/leaderboard) | 聚合码、Tag、版本迁移、Top1 和方案管理权 |
-
-## 2. BenchSite MCP 接入指南
 
 ### 2.1 定位
 
@@ -46,25 +34,25 @@ BenchSite MCP 是面向 AI Agent 的标准接入方式，通过 MCP 工具完成
 
 ## 3. MCP 工具一览
 
-| 工具 | 作用 |
-|---|---|
-| `get_version` | 比较本地 MCP 包与控制面最新版本 |
-| `whoami` | 验证 Token 并返回当前用户信息 |
-| `get_credits` | 查询每日提交额度 |
-| `list_runners` | 查看在线 NPU 硬件池和沙箱状态 |
-| `list_runner_pools` | 查询聚合方案可使用的资源池和独立环境标记 |
-| `list_benchmarks` | 查看可提交的评测集目录 |
-| `get_benchmark_task` | 获取算子文档、接口、参考实现和测例 |
-| `submit_kernel` | 提交目录或 ZIP 进行评测 |
-| `rerun_hidden_cases` | 对符合条件的提交触发隐藏测例评测 |
-| `get_operator_rank` | 查询算子排名和相邻条目 |
-| `get_job_status` | 轮询任务状态和更新时间 |
-| `get_job` | 获取任务摘要 |
-| `get_job_results` | 按需读取评测结果 |
-| `cancel_job` | 取消自己的排队任务并退回已扣积分 |
-| `get_job_logs` | 获取阶段事件、编译日志和评测日志 |
-| `list_jobs` | 列出当前用户最近的任务 |
-| `download_aggregation_snapshot` | 导出小组最佳性能快照及源码 |
+| 工具                            | 作用                                     |
+| ------------------------------- | ---------------------------------------- |
+| `get_version`                   | 比较本地 MCP 包与控制面最新版本          |
+| `whoami`                        | 验证 Token 并返回当前用户信息            |
+| `get_credits`                   | 查询每日提交额度                         |
+| `list_runners`                  | 查看在线 NPU 硬件池和沙箱状态            |
+| `list_runner_pools`             | 查询聚合方案可使用的资源池和独立环境标记 |
+| `list_benchmarks`               | 查看可提交的评测集目录                   |
+| `get_benchmark_task`            | 获取算子文档、接口、参考实现和测例       |
+| `submit_kernel`                 | 提交目录或 ZIP 进行评测                  |
+| `rerun_hidden_cases`            | 对符合条件的提交触发隐藏测例评测         |
+| `get_operator_rank`             | 查询算子排名和相邻条目                   |
+| `get_job_status`                | 轮询任务状态和更新时间                   |
+| `get_job`                       | 获取任务摘要                             |
+| `get_job_results`               | 按需读取评测结果                         |
+| `cancel_job`                    | 取消自己的排队任务并退回已扣积分         |
+| `get_job_logs`                  | 获取阶段事件、编译日志和评测日志         |
+| `list_jobs`                     | 列出当前用户最近的任务                   |
+| `download_aggregation_snapshot` | 导出小组最佳性能快照及源码               |
 
 ## 4. 下载小组最佳快照
 
@@ -293,10 +281,10 @@ GET /api/benchmarks
 
 参数：
 
-| 参数 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `benchmark_slug` | `str` | 是 | 来自 `list_benchmarks` 的评测集 slug |
-| `operator_name` | `str` | 是 | 算子名称，例如 `add`、`mul`、`matmul` |
+| 参数             | 类型  | 必填 | 说明                                  |
+| ---------------- | ----- | ---- | ------------------------------------- |
+| `benchmark_slug` | `str` | 是   | 来自 `list_benchmarks` 的评测集 slug  |
+| `operator_name`  | `str` | 是   | 算子名称，例如 `add`、`mul`、`matmul` |
 
 后端路由：
 
@@ -308,16 +296,16 @@ GET /api/benchmarks/{slug}/operators/{name}
 
 将算子提交到 BenchSite 控制平面进行评测。
 
-| 参数 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `submission_path` | `str` | 是 | 包含 `build.sh` 的本地目录，或已包含 `build.sh` 的 ZIP |
-| `target_hardware` | `str` | 是 | 目标硬件，例如 `910b2`，提交前先用 `list_runners` 确认在线状态 |
-| `selected_operators` | `str[]` | 是 | 要评测的算子函数名列表，例如 `["add", "mul"]`，每个算子消耗 1 个提交额度 |
-| `benchmark_slug` | `str` | 否 | 来自 `list_benchmarks` 的评测集 slug，不填写时使用站点默认值 |
-| `job_tag` | `str` | 否 | 本次评测运行的自由格式备注 |
-| `aggregation_token` | `str` | 是 | 已有聚合方案的 ID，当前用户必须是方案 Owner 或成员 |
-| `independent_environment_consent_version` | `str` | 否 | 用户明确同意第三方独立环境执行后填写 `v1` |
-| `is_private` | `bool` | 否 | 设置为 `true` 后提交不在公开页面展示，默认 `false` |
+| 参数                                      | 类型    | 必填 | 说明                                                                     |
+| ----------------------------------------- | ------- | ---- | ------------------------------------------------------------------------ |
+| `submission_path`                         | `str`   | 是   | 包含 `build.sh` 的本地目录，或已包含 `build.sh` 的 ZIP                   |
+| `target_hardware`                         | `str`   | 是   | 目标硬件，例如 `910b2`，提交前先用 `list_runners` 确认在线状态           |
+| `selected_operators`                      | `str[]` | 是   | 要评测的算子函数名列表，例如 `["add", "mul"]`，每个算子消耗 1 个提交额度 |
+| `benchmark_slug`                          | `str`   | 否   | 来自 `list_benchmarks` 的评测集 slug，不填写时使用站点默认值             |
+| `job_tag`                                 | `str`   | 否   | 本次评测运行的自由格式备注                                               |
+| `aggregation_token`                       | `str`   | 是   | 已有聚合方案的 ID，当前用户必须是方案 Owner 或成员                       |
+| `independent_environment_consent_version` | `str`   | 否   | 用户明确同意第三方独立环境执行后填写 `v1`                                |
+| `is_private`                              | `bool`  | 否   | 设置为 `true` 后提交不在公开页面展示，默认 `false`                       |
 
 服务端会检查：
 
@@ -345,8 +333,8 @@ POST /api/submissions
 
 参数：
 
-| 参数 | 类型 | 说明 |
-|---|---|---|
+| 参数     | 类型  | 说明                          |
+| -------- | ----- | ----------------------------- |
 | `job_id` | `str` | `submit_kernel` 返回的任务 ID |
 
 后端路由：
@@ -381,11 +369,11 @@ GET /api/jobs/{job_id}/logs
 
 列出当前用户最近的任务，服务端会根据 Token 自动限定范围。
 
-| 参数 | 类型 | 默认值 | 说明 |
-|---|---|---:|---|
-| `limit` | `int` | 10 | 分页大小，范围 `1..200` |
-| `status` | `str?` | — | 状态筛选 |
-| `benchmark_slug` | `str?` | — | 可选评测集筛选 |
+| 参数             | 类型   | 默认值 | 说明                    |
+| ---------------- | ------ | -----: | ----------------------- |
+| `limit`          | `int`  |     10 | 分页大小，范围 `1..200` |
+| `status`         | `str?` |      — | 状态筛选                |
+| `benchmark_slug` | `str?` |      — | 可选评测集筛选          |
 
 支持的任务状态包括：
 
@@ -434,14 +422,14 @@ flowchart TD
 
 ## 10. 配置参考
 
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `BENCHSITE_URL` | `https://cannbench.com` | 控制平面地址 |
-| `BENCHSITE_API_TOKEN` | 必填 | 在 Web UI“账户 → API Token”生成的 UserApiToken |
-| `BENCHSITE_TIMEOUT_SEC` | 30 | GET 请求超时秒数，上传固定为 120 秒 |
-| `BENCHSITE_API_RETRIES` | 3 | 5xx 或网络错误的重试次数，4xx 不重试 |
-| `BENCHSITE_API_RETRY_DELAY_SEC` | 1.5 | 线性退避基础延迟，乘以重试次数 |
-| `BENCHSITE_MCP_VERSION_CHECK_SEC` | 3600 | 运行中检查最新版本的缓存时长，升级提示每个 MCP 进程最多展示一次 |
+| 环境变量                          | 默认值                  | 说明                                                            |
+| --------------------------------- | ----------------------- | --------------------------------------------------------------- |
+| `BENCHSITE_URL`                   | `https://cannbench.com` | 控制平面地址                                                    |
+| `BENCHSITE_API_TOKEN`             | 必填                    | 在 Web UI“账户 → API Token”生成的 UserApiToken                  |
+| `BENCHSITE_TIMEOUT_SEC`           | 30                      | GET 请求超时秒数，上传固定为 120 秒                             |
+| `BENCHSITE_API_RETRIES`           | 3                       | 5xx 或网络错误的重试次数，4xx 不重试                            |
+| `BENCHSITE_API_RETRY_DELAY_SEC`   | 1.5                     | 线性退避基础延迟，乘以重试次数                                  |
+| `BENCHSITE_MCP_VERSION_CHECK_SEC` | 3600                    | 运行中检查最新版本的缓存时长，升级提示每个 MCP 进程最多展示一次 |
 
 ## 11. 常见问题
 
