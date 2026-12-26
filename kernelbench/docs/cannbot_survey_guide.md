@@ -34,66 +34,29 @@ CANNBot 不是单一模型，也不是只负责生成代码的聊天机器人。
 | [`cannbot-knowledge`](https://gitcode.com/cann/cannbot-knowledge) | 可追溯知识卡和只读检索服务 | Markdown 知识卡、索引、MCP `discover/search/read_card` | MCP 服务已公开，索引过期时采用 fail-closed 语义 | 领域知识底座 |
 | [`cannbot-dsl`](https://gitcode.com/cann/cannbot-dsl) | 面向 Agent 的复杂算子 Python DSL | Host/Kernel API、算子样例、测试、wheel | [0.8.5 发布说明](https://cannbot-dsl.gitcode.com/en/release-notes/0.8.5.html)显示该版本已发布，具体工具链兼容性仍需按环境核对 | 算子编程抽象层 |
 | [`cann-bench`](https://gitcode.com/cann/cann-bench) | CANN 代码任务统一评测 | 任务集、Golden、测例、评测器、报告 | [Season 2 迁移说明](https://gitcode.com/cann/cann-bench/blob/master/docs/guide/season2_migration.md)列出 60 个算子和 5 个等级，Season 1 的 53 个任务归档 | 统一评测基准 |
-| [`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) | Agent 运行观测、上下文捕获、审计和评测 | Insight、CPX、Sift、运行报告 | [公开 README](https://gitcode.com/cann/cannbot-sentry)标明仓库新建中，`insight` 与 `cpx` 正在迁入，`sift` 尚待迁入 | 质量与可观测性系统 |
+| [`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) | Agent 运行观测、上下文捕获、审计和评测 | Insight、CPX、Sift 规划、运行报告 | [公开 README](https://gitcode.com/cann/cannbot-sentry)标明仓库新建中，`insight` 与 `cpx` 正在迁入，`sift` 尚待迁入 | 质量与可观测性系统 |
 | [`cannbot-rsi`](https://gitcode.com/cann/cannbot-rsi) | 递归自改进方向的关联扩展 | 可能涉及策略、记忆、沙箱和版本演进 | 未列入当前 SIG 核心清单，公开权威版本状态不足，使用前应核对仓库 README、分支和提交历史 | 持续改进方向 |
 
 ## 3. 生态架构
 
-### 3.1 从需求到可复用资产
+### 3.1 端到端闭环
 
 ```mermaid
 flowchart TB
-    U["开发者需求"] --> APP["cannbot\n插件与工作流"]
-    APP --> EXEC["Agent 执行\n调用 Skills 与 Knowledge"]
-    EXEC --> NPU["工具链与真实设备\n编译、运行、Profiling"]
-    NPU --> EVAL["cann-bench\n精度与性能评测"]
-    EXEC --> OBS["cannbot-sentry\n观测、捕获、审计"]
-    EVAL --> DEC["验收与晋级"]
-    OBS --> DEC
-    DEC --> ASSET["沉淀 Skill、知识卡、模板或版本"]
+    A["需求"] --> B["cannbot"]
+    B --> C["Agent"]
+    C --> D["Skills"]
+    C --> E["Knowledge"]
+    C --> F["DSL 与工具链"]
+    F --> G["设备验证"]
+    G --> H["cann-bench"]
+    C --> I["Sentry"]
+    H --> J["验收"]
+    I --> J
+    J --> K["资产沉淀"]
 ```
 
-### 3.2 Plugin、Agent、Skill 三层关系
-
-[`cannbot-skills` 的 README](https://gitcode.com/cann/cannbot-skills) 将 Agent 体系解释为三层关系：
-
-```mermaid
-flowchart TB
-    P["Plugin\n应用编排层"] --> A["Agent\n角色执行层"]
-    A --> S["Skill\n知识与工程能力层"]
-    S --> R["CANN 工具链与真实设备"]
-```
-
-- **Plugin** 决定任务入口、角色顺序、Hook、依赖和安装方式。
-- **Agent** 承担方案设计、代码开发、代码检视、测试和性能分析等角色。
-- **Skill** 提供可复用知识、模板、检查器和执行步骤。
-- 最终结论必须回到编译器、运行时、精度对拍和真实设备结果，不能只依据模型文本判断。
-
-### 3.3 六个核心仓与一个关联仓
-
-```mermaid
-flowchart TB
-    APP["cannbot\n编排与交付"]
-    SK["cannbot-skills\n可复用能力"]
-    KB["cannbot-knowledge\n可追溯知识"]
-    DSL["cannbot-dsl\n复杂算子表达"]
-    BENCH["cann-bench\n统一评测"]
-    SENT["cannbot-sentry\n运行质量"]
-    RSI["cannbot-rsi\n关联或实验性扩展"]
-
-    APP --> SK
-    APP --> KB
-    APP --> DSL
-    DSL --> BENCH
-    SK --> BENCH
-    APP --> SENT
-    BENCH --> SENT
-    SENT -.建议的反馈关系.-> RSI
-    RSI -.候选经验.-> SK
-    RSI -.候选知识.-> KB
-```
-
-虚线表示建议的反馈关系或实验性集成方向，不表示所有仓库已经提供现成的自动化接口。
+图中只保留执行链路，仓库职责以 [仓库全景表](#2-仓库全景) 和后续章节为准。`cannbot-rsi` 目前没有被画成核心执行节点，因为公开权威资料不足以证明它已经提供稳定的自动闭环。
 
 ## 4. 各仓库详细说明
 
@@ -250,12 +213,13 @@ cannbot-knowledge/
 #### MCP 检索闭环
 
 ```mermaid
-flowchart LR
-    A["官方文档、固定版本源码或实验"] --> B["Ingest / Producer"]
-    B --> C["Markdown 知识卡"]
-    C --> D["Lint、索引和来源检查"]
-    D --> E["discover / search"]
-    E --> F["read_card 返回正文与来源"]
+flowchart TB
+    A["来源"] --> B["知识卡"]
+    B --> C["Lint"]
+    C --> D["索引"]
+    D --> E["discover"]
+    E --> F["search"]
+    F --> G["read_card"]
 ```
 
 [MCP README](https://gitcode.com/cann/cannbot-knowledge/blob/master/mcp-server/README.md)说明服务提供只读的 `discover`、`search` 和 `read_card` 工具。推荐先 `discover` 确认端点、认证和索引，再 `search` 获取有效 `path`，最后用 `read_card` 读取正文。[TOOLS.md](https://gitcode.com/cann/cannbot-knowledge/blob/master/mcp-server/TOOLS.md)规定了参数和返回结构。索引缺失或过期时服务会 fail-closed，不应手工猜测卡片路径。
@@ -351,6 +315,19 @@ cann-bench/
 | 数据层 | 任务描述、接口、Golden、公开和隐藏测例、性能元数据 | 明确要实现什么 |
 | 评测层 | 编译或运行正确性、精度比较和性能评分 | 明确是否正确、是否够快 |
 | 应用层 | 报告、CI、排行榜和问题闭环 | 支撑模型选择、训练评估和工程改进 |
+
+评测层的关键顺序如下：
+
+```mermaid
+flowchart TB
+    A["题集"] --> B["编译与运行"]
+    B --> C["精度门禁"]
+    C --> D["HAP 性能"]
+    D --> E["算子得分"]
+    E --> F["等级与总分"]
+```
+
+任一阶段失败都应保留原始日志和失败用例。排行榜只应使用同一题集版本、同一评分档和可追溯报告的结果。
 
 #### 当前评分口径
 
@@ -463,13 +440,12 @@ cannbot-sentry/
 
 ```mermaid
 flowchart TB
-    BASE["固定任务与基线"] --> GEN["生成候选实现"]
-    GEN --> RUN["隔离构建、运行和 Profiling"]
-    RUN --> SCORE["cann-bench 与回归门禁"]
-    SCORE --> MEMORY["记录代码、配置、日志和结果"]
-    MEMORY --> SELECT["筛选可复用经验"]
-    SELECT --> NEXT["更新 Skill、知识卡或搜索策略"]
-    NEXT --> GEN
+    A["固定任务"] --> B["候选实现"]
+    B --> C["隔离运行"]
+    C --> D["评测门禁"]
+    D --> E["记录证据"]
+    E --> F["晋级资产"]
+    F --> B
 ```
 
 可以按以下模型设计 RSI，但不要把这些名称当作当前仓库已经存在的模块：
@@ -481,17 +457,6 @@ flowchart TB
 | Meta | 搜索策略、记忆筛选和评测机制 | 跨任务收益、回归风险和资源预算 |
 
 ## 5. 一次完整的 CANNBot 算子开发流程
-
-```mermaid
-flowchart TB
-    A["1. 明确需求、目标平台和版本"] --> B["2. 选择插件与工作流"]
-    B --> C["3. 查询 Skills 与 Knowledge"]
-    C --> D["4. 生成或修改算子代码"]
-    D --> E["5. 编译、精度对拍和 Profiling"]
-    E --> F["6. cann-bench 标准化评测"]
-    F --> G["7. Sentry 审计执行证据"]
-    G --> H["8. 通过门禁后沉淀可复用资产"]
-```
 
 ### 步骤 1  固化环境
 
