@@ -88,6 +88,8 @@ Run the gates in this order and stop at the first failure.
 
 Use `python scripts/validate_submission.py submission.zip` from this skill for deterministic archive checks. Read [the delivery reference](references/cannbench-delivery.md) for the current layouts, rule identifiers, and scoring fields.
 
+Run `python .agents/skills/cannbench-operator-workflow/scripts/validate_skill.py` before committing changes to this skill. It checks the skill metadata, local references, executable checker, and valid or invalid ZIP fixtures without contacting CANNBench. Run the same command with `--archive submission.zip` before uploading a package.
+
 ### 6. Create an auditable run record
 
 Keep run records outside the source package and do not commit them by default. A useful record contains `environment.json`, `task.json`, `source.json`, `build.log`, `correctness.json`, `performance.json`, `benchmark-meta.json`, `job.json`, `logs.json`, `artifacts.json`, and `decision.md`. Redact secrets and user data before saving. Preserve the input contract, source commit, package hash, command lines, failed cases, and the reason for keeping or rejecting the result.

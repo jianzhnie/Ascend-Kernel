@@ -6,6 +6,40 @@ For kernel optimization design, performance analysis, or rewrite review, see [AI
 
 For operator development with the CANNBot ecosystem followed by CANNBench submission, scoring, and leaderboard comparison, see [CANNBot CANNBench operator workflow](.agents/skills/cannbench-operator-workflow/SKILL.md).
 
+## 参考运行环境
+
+以下环境信息来自仓库中的 `env.md`，用于复现实验和排查依赖问题。执行实际验证前，仍以当前节点、容器和已安装组件为准。
+
+### 容器与硬件
+
+| 项目 | 记录值 |
+| --- | --- |
+| 镜像 | `hyper-parallel-npu:cann9.1.0-torch214` |
+| 镜像 ID | `3517e0942670` |
+| 完整镜像摘要 | `3517e09426708aad1fcc8f04e005341bd2e6dc79c2e8326718b93de27daabe06` |
+| 镜像大小 | 15.3 GB、15.4 GB |
+| CANN | 9.1.0、9.2.1 |
+| Python | 3.12.13、3.12.16 |
+| 硬件与架构 | Ascend910 / AArch64 |
+
+### Python 与训练组件
+
+| 组件 | 版本 |
+| --- | --- |
+| torch | 2.14.0+cpu |
+| torch_npu | 2.14.0 |
+| HyperParallel | 1.2.0.dev0 |
+| HyperMulticore | 0.1.0.dev0+pt.2.14.0 |
+| triton-ascend | 3.2.1 |
+| Triton | 3.2.0 |
+| Transformers | 5.19.0 |
+| OmegaConf | 2.3.0 |
+| ANTLR Python runtime | 4.9.3 |
+| pytest | 8.3.2 |
+| Ruff | 0.17.3 |
+
+共享目录为 `/home/jianzhnie/llmtuner`，离线 Python 包位于 `/home/jianzhnie/llmtuner/wheels/local`。在 CANN 9.1 环境中使用 `docker exec hyper-parallel-cann9.1-env bash -lc '...'` 执行命令。容器离线安装依赖时，所需包由宿主机下载至 `/home/jianzhnie/llmtuner/wheels`。
+
 For every kernel change:
 
 - Preserve or update the public shape, dtype, layout, and in-place behavior contract.
