@@ -246,13 +246,15 @@ sequenceDiagram
     end
 ```
 
-**任务终态**（轮询脚本判断退出时使用完整集合）：
+**任务终态**（CLI 生成的 REST 轮询脚本使用以下集合）：
 
 ```text
 succeeded, validation_failed, prepare_failed, compile_failed,
 correctness_failed, performance_failed, archive_failed,
 timed_out, infra_error, canceled, cancelled, failed
 ```
+
+MCP 的 `list_jobs` 文档还会列出 `queued`、`compiling`、`correctness`、`performance`、`archiving`、`completed`、`failed`、`invalidated` 等状态。REST 轮询和 MCP 适配层可能使用不同的状态枚举，脚本应以实际调用接口返回的 `status` 字段和当前文档为准，遇到未知状态不要提前退出。
 
 ### 6.4 配额、去重与限流规则
 
