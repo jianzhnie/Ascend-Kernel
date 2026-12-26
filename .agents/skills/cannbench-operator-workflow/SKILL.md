@@ -74,6 +74,8 @@ Use the CANNBot installer or plugin source only after checking the current offic
 
 Keep `cann_bench` as the package name at the normalized ZIP root. Export each selected function from `cann_bench/__init__.py` with a top-level definition or an explicit `from .module import name`. Match the contract exactly, including parameter names, default values, output structure, dtype propagation, and mutation semantics. Do not expose a private function as the selected operator and do not depend on source paths outside the package.
 
+For this repository, keep all CANNBench-specific source, tests, benchmarks, and packaging tools under `kernelbench/`. The level 1 and level 2 baseline lives in `kernelbench/cannbench_submission/`, its contract tests live in `kernelbench/tests/test_level1_level2.py`, the smoke benchmark is `kernelbench/tools/benchmark_level1_level2.py`, and the clean archive builder is `kernelbench/tools/build_cannbench_submission.py`. Do not place CANNBench implementation or evidence files in the root `tests/`, `benchmarks/`, or `scripts/` directories.
+
 Before tuning, make the simplest correct path pass one representative case. Then add boundary handling, non-aligned dimensions, supported dtypes, and large cases. Keep backend-specific imports in backend-specific modules and report unsupported combinations explicitly.
 
 ### 5. Run local gates before packaging
@@ -89,6 +91,16 @@ Run the gates in this order and stop at the first failure.
 Use `python scripts/validate_submission.py submission.zip` from this skill for deterministic archive checks. Read [the delivery reference](references/cannbench-delivery.md) for the current layouts, rule identifiers, and scoring fields.
 
 Run `python .agents/skills/cannbench-operator-workflow/scripts/validate_skill.py` before committing changes to this skill. It checks the skill metadata, local references, executable checker, and valid or invalid ZIP fixtures without contacting CANNBench. Run the same command with `--archive submission.zip` before uploading a package.
+
+The repository baseline package can be checked with the following commands. They create the ZIP outside Git and keep build caches out of the archive:
+
+```bash
+python kernelbench/tools/build_cannbench_submission.py --output /tmp/cannbench-level1-level2.zip
+python .agents/skills/cannbench-operator-workflow/scripts/validate_submission.py /tmp/cannbench-level1-level2.zip
+python .agents/skills/cannbench-operator-workflow/scripts/validate_skill.py --archive /tmp/cannbench-level1-level2.zip
+pytest -q kernelbench/tests/test_level1_level2.py
+python kernelbench/tools/benchmark_level1_level2.py --device cpu
+```
 
 ### 6. Create an auditable run record
 

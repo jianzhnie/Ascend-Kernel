@@ -56,6 +56,8 @@ python .agents/skills/cannbench-operator-workflow/scripts/validate_skill.py \
   --archive submission.zip
 ```
 
+在本仓库中，使用 `python kernelbench/tools/build_cannbench_submission.py --output /tmp/submission.zip` 从 `kernelbench/cannbench_submission/` 生成干净包。相关的契约测试和代表性 benchmark 位于 `kernelbench/tests/` 与 `kernelbench/tools/`，不要把它们复制到根目录的通用测试或 benchmark 目录。
+
 检查器覆盖通用红线：压缩包大小不超过 10 MiB、条目不超过 5000、解压大小不超过 500 MiB、没有绝对路径或 `..`、没有符号链接、目录深度不超过 16、文件名不超过 255 个字符、扩展名在允许集合内、`.run` 文件只出现在合规的 `dist/` 路径，并且归一化后存在 `build.sh`、`setup.py` 与 `cann_bench/__init__.py`。它不能替代平台的版本级 `submission_rules`，也不能证明代码可编译或正确。
 
 打包前从临时 staging 目录开始，排除 `__pycache__`、`.pyc`、构建缓存、源码仓库的 `.git`、本地日志、profiling 文件、张量和未声明的依赖。使用 `unzip -t` 检查 ZIP 完整性，保存包外的 SHA-256 和文件清单。不要把 token、Cookie、个人输入、远程日志或本地实验结果打进 ZIP。
