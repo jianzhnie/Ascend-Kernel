@@ -2,11 +2,11 @@
 
 ### 镜像环境
 
-| 项目 | CANN 9.1 环境 | 
-| --- | --- | 
+| 项目 | CANN 9.1 环境 |
+| --- | --- |
 | 镜像 | `hyper-parallel-npu:cann9.1.0-torch214` |
 | 镜像 ID | `3517e0942670` |
-| 完整镜像摘要 | `3517e09426708aad1fcc8f04e005341bd2e6dc79c2e8326718b93de27daabe06` | 
+| 完整镜像摘要 | `3517e09426708aad1fcc8f04e005341bd2e6dc79c2e8326718b93de27daabe06` |
 | 大小 | 15.3 GB | 15.4 GB |
 | CANN | 9.1.0 | 9.2.1 |
 | Python | 3.12.13 | 3.12.16 |
@@ -30,6 +30,6 @@
 | Ruff | 0.17.3 |
 
 
-1. 共享目录为 `/home/jianzhnie/llmtuner`，离线 Python 包位于 `/home/jianzhnie/llmtuner/wheels/local`。 
+1. 共享目录为 `/home/jianzhnie/llmtuner`，离线 Python 包位于 `/home/jianzhnie/llmtuner/wheels/local`。
 2. 使用 `docker exec hyper-parallel-cann9.1-env bash -lc '...'` 执行。
 3. 容器离线安装依赖，所需包由宿主机下载至 `/home/jianzhnie/llmtuner/wheels`。
