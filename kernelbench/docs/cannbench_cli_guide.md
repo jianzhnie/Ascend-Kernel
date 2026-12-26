@@ -177,7 +177,7 @@ cat "$response_file"
 bash benchsite-results.sh <job_id>
 ```
 
-脚本会：
+页面生成的完整脚本会：
 
 1. 每 10 秒请求一次任务状态。
 2. 将任务摘要保存为 `benchsite-results/<job_id>/job.json`。
@@ -222,6 +222,8 @@ failed
 ```
 
 ### 6.4 可直接使用的轮询脚本模板
+
+以下精简模板保留轮询、落盘与终态判断，省略了页面完整脚本末尾的得分与算子结果打印：
 
 ```bash
 #!/usr/bin/env bash

@@ -4,7 +4,9 @@
 > 整理日期：2026-12-26
 
 
-### 2.1 定位
+## 1. 概述
+
+### 1.1 定位
 
 BenchSite MCP 是面向 AI Agent 的标准接入方式，通过 MCP 工具完成：
 
@@ -14,7 +16,7 @@ BenchSite MCP 是面向 AI Agent 的标准接入方式，通过 MCP 工具完成
 - 评测结果和日志获取。
 - 小组最佳性能快照导出。
 
-### 2.2 架构和安全边界
+### 1.2 架构和安全边界
 
 `benchsite-mcp` 是 BenchSite REST API 之上的轻量 stdio 适配层。它运行在 AI Agent 本地机器上，例如 Claude Code、Claude Desktop、OpenCode 和 Trae，使用 Web UI 生成的 User API Token 鉴权。
 
@@ -23,16 +25,16 @@ BenchSite MCP 是面向 AI Agent 的标准接入方式，通过 MCP 工具完成
 - MCP 服务只使用 stdio，不新增 MCP HTTP 服务。
 - 适配层运行在 Agent 本地，适合提交本地目录或 ZIP。
 - 复用已有 UserApiToken 机制，不签发或撤销 Token，也不绕过角色检查。
-- 控制面只汇总匿名 PV、UV、成功率和时延，不保存原始 Token 或客户端 IP。
+- 控制面以有容量上限的 JSONL 汇总匿名 PV、UV、成功率和时延，不新增统计数据表，也不保存原始 Token 或客户端 IP。
 
-### 2.3 自动升级
+### 1.3 自动升级
 
 - 每次启动读取服务端版本接口和版本化下载地址。
 - pip 方式只在版本变化时更新。
 - uvx 方式使用版本缓存，可实现零安装运行。
 - 如果使用固定版本或手工安装包，任意工具首次调用可能返回一次 `upgrade_notice`，提示重启 MCP 完成升级。
 
-## 3. MCP 工具一览
+## 2. MCP 工具一览
 
 | 工具                            | 作用                                     |
 | ------------------------------- | ---------------------------------------- |
@@ -54,7 +56,7 @@ BenchSite MCP 是面向 AI Agent 的标准接入方式，通过 MCP 工具完成
 | `list_jobs`                     | 列出当前用户最近的任务                   |
 | `download_aggregation_snapshot` | 导出小组最佳性能快照及源码               |
 
-## 4. 下载小组最佳快照
+## 3. 下载小组最佳快照
 
 调用以下工具可以导出小组最佳性能快照：
 
@@ -71,7 +73,7 @@ download_aggregation_snapshot(output_path, scheme_code)
 
 该操作不消耗评测额度。
 
-### 4.1 参数和导出行为
+### 3.1 参数和导出行为
 
 - 省略 `scheme_code` 可以查询自己创建或加入的小组。
 - 如果存在多个评测集、版本或硬件，工具会返回候选快照。
@@ -82,8 +84,9 @@ download_aggregation_snapshot(output_path, scheme_code)
 - `partial` 表示部分源码已被清理或不可用，需要查看 `export.missing`。
 - 私有提交不纳入导出。
 - 每一步都会由后端校验权限。
+- 重启 MCP 后即可加载新工具。
 
-## 5. SDK 与协议版本
+## 4. SDK 与协议版本
 
 当前文档页面显示的 BenchSite MCP 工具包版本为：
 
@@ -91,7 +94,7 @@ download_aggregation_snapshot(output_path, scheme_code)
 0.11.0
 ```
 
-### 5.1 版本要求
+### 4.1 版本要求
 
 - 支持官方 Python SDK 1.x 和 2.x。
 - 已验证 SDK `1.30.0` 和 `2.3.0`。
@@ -101,7 +104,7 @@ download_aggregation_snapshot(output_path, scheme_code)
 
 SDK 版本与 MCP 协议版本不同。1.x 使用 `initialize` 握手，2.x 支持旧客户端握手以及日期编号为 `2026-07-28` 的 `server/discover` 流程。实际使用的协议由客户端接入方式决定。
 
-### 5.2 固定安装示例
+### 4.2 固定安装示例
 
 ```bash
 python3 -m venv .venv-benchsite-mcp
@@ -120,18 +123,18 @@ python3 -m pip install --upgrade \
 
 固定安装后，应使用该虚拟环境中的 Python 启动 MCP。升级后需要重启进程。使用自动升级启动器时，可以通过 pip 约束文件固定 SDK 主版本。uvx 使用隔离环境，不会沿用上述虚拟环境中的 SDK。
 
-### 5.3 版本诊断
+### 4.3 版本诊断
 
-启动版本诊断写入 stderr，stdout 专用于 MCP 协议。也可以检查实际安装的 SDK 版本：
+启动版本诊断写入 stderr，stdout 专用于 MCP 协议。`get_version` 返回工具包版本和实际 SDK 版本。也可以检查实际安装的 SDK 版本：
 
 ```bash
 python3 -c "from importlib.metadata import version; print('MCP SDK:', version('mcp'))"
 python3 -m benchsite_mcp.server
 ```
 
-## 6. 快速开始
+## 5. 快速开始
 
-### 6.1 创建 API Token
+### 5.1 创建 API Token
 
 MCP 服务端不能签发 Token，Token 必须通过 GitCode OAuth 登录后的 Web UI 创建：
 
@@ -142,7 +145,7 @@ MCP 服务端不能签发 Token，Token 必须通过 GitCode OAuth 登录后的 
 
 服务端以 SHA-256 哈希形式保存 Token。Token 可以随时撤销，并绑定到签发时使用的账户。
 
-### 6.2 Claude Code 配置
+### 5.2 Claude Code 配置
 
 可以在项目根目录 `.mcp.json` 或用户级 `~/.claude.json` 中配置。下面示例使用自动检查版本的启动器：
 
@@ -174,7 +177,7 @@ uvx --from "$DL_URL" benchsite-mcp
 
 启动器会优先尝试 `uvx --offline`，本地没有缓存时再联网解析。这样可以避免固定 `latest` URL 被本地缓存。
 
-### 6.3 OpenCode 配置
+### 5.3 OpenCode 配置
 
 OpenCode 可以在项目根目录 `opencode.json` 或全局 `~/.config/opencode/opencode.json` 中配置。需要显式设置启动超时：
 
@@ -202,9 +205,9 @@ OpenCode 默认 MCP 启动超时只有 5000 ms。版本检查和首次安装可�
 
 不要把真实 Token 提交到代码仓库。仓库中只应保留 `.mcp.json.example` 这类占位文件。
 
-## 7. 主要工具说明
+## 6. 主要工具说明
 
-### 7.1 `whoami`
+### 6.1 `whoami`
 
 验证已配置的 Token，并返回当前登录用户信息。提交前建议首先调用此工具确认鉴权正常。
 
@@ -221,7 +224,7 @@ OpenCode 默认 MCP 启动超时只有 5000 ms。版本检查和首次安装可�
 GET /api/auth/me
 ```
 
-### 7.2 `get_credits`
+### 6.2 `get_credits`
 
 返回每日提交额度，包括剩余额度、已用额度和上限。提交前调用此工具可以减少触发 429 配额错误的概率。
 
@@ -231,7 +234,7 @@ GET /api/auth/me
 GET /api/submissions/credits
 ```
 
-### 7.3 `list_runners`
+### 6.3 `list_runners`
 
 列出在线 NPU 硬件池和沙箱状态，用于选择合适的 `target_hardware`，例如 `910b2` 或 `910c`。
 
@@ -241,7 +244,7 @@ GET /api/submissions/credits
 GET /api/meta/runners
 ```
 
-### 7.4 `list_runner_pools`
+### 6.4 `list_runner_pools`
 
 查询当前聚合方案获准使用的执行资源池。
 
@@ -258,7 +261,7 @@ GET /api/meta/runners
 GET /api/submissions/runner-pools
 ```
 
-### 7.5 `list_benchmarks`
+### 6.5 `list_benchmarks`
 
 列出可提交的评测集，包括 slug、名称、分类和最新版本。返回的 `slug` 用作 `submit_kernel` 的 `benchmark_slug` 参数。
 
@@ -268,7 +271,7 @@ GET /api/submissions/runner-pools
 GET /api/benchmarks
 ```
 
-### 7.6 `get_benchmark_task`
+### 6.6 `get_benchmark_task`
 
 返回评测任务的完整规格。Agent 在编写 kernel 代码前应先调用此工具。
 
@@ -292,7 +295,7 @@ GET /api/benchmarks
 GET /api/benchmarks/{slug}/operators/{name}
 ```
 
-### 7.7 `submit_kernel`
+### 6.7 `submit_kernel`
 
 将算子提交到 BenchSite 控制平面进行评测。
 
@@ -303,7 +306,7 @@ GET /api/benchmarks/{slug}/operators/{name}
 | `selected_operators`                      | `str[]` | 是   | 要评测的算子函数名列表，例如 `["add", "mul"]`，每个算子消耗 1 个提交额度 |
 | `benchmark_slug`                          | `str`   | 否   | 来自 `list_benchmarks` 的评测集 slug，不填写时使用站点默认值             |
 | `job_tag`                                 | `str`   | 否   | 本次评测运行的自由格式备注                                               |
-| `aggregation_token`                       | `str`   | 是   | 已有聚合方案的 ID，当前用户必须是方案 Owner 或成员                       |
+| `aggregation_token`                       | `str`   | 是   | 已有聚合方案的 ID；标准提交无论公开或私有，当前用户都必须是方案 Owner 或成员 |
 | `independent_environment_consent_version` | `str`   | 否   | 用户明确同意第三方独立环境执行后填写 `v1`                                |
 | `is_private`                              | `bool`  | 否   | 设置为 `true` 后提交不在公开页面展示，默认 `false`                       |
 
@@ -327,7 +330,7 @@ POST /api/submissions
 - `third_party/cann-bench/examples/tilelang_cann_example`
 - `third_party/cann-bench/examples/triton_ascend_cann_example`
 
-### 7.8 `get_job`
+### 6.8 `get_job`
 
 获取任务摘要。轮询任务状态使用 `get_job_status`，读取评测结果使用 `get_job_results`。
 
@@ -343,7 +346,7 @@ POST /api/submissions
 GET /api/jobs/{job_id}
 ```
 
-### 7.9 `cancel_job`
+### 6.9 `cancel_job`
 
 取消自己的排队任务并退回已扣积分。
 
@@ -355,7 +358,7 @@ GET /api/jobs/{job_id}
 POST /api/jobs/{job_id}/cancel
 ```
 
-### 7.10 `get_job_logs`
+### 6.10 `get_job_logs`
 
 获取阶段事件、编译日志和评测日志。
 
@@ -365,7 +368,7 @@ POST /api/jobs/{job_id}/cancel
 GET /api/jobs/{job_id}/logs
 ```
 
-### 7.11 `list_jobs`
+### 6.11 `list_jobs`
 
 列出当前用户最近的任务，服务端会根据 Token 自动限定范围。
 
@@ -388,7 +391,7 @@ archiving, completed, failed, invalidated
 GET /api/jobs?limit={n}&status={s}&benchmark_slug={slug}
 ```
 
-## 8. 标准评测流程
+## 7. 标准评测流程
 
 Agent 的标准评测循环如下：
 
@@ -411,7 +414,7 @@ flowchart TD
 - Runner 会在 NPU 上执行 `build.sh`。
 - Runner 会安装生成的 wheel，然后运行评测。
 
-## 9. 额度模型
+## 8. 额度模型
 
 - 每次 `submit_kernel` 消耗 1 个提交额度。
 - 基础额度每天零点按服务器时间重置。
@@ -420,7 +423,9 @@ flowchart TD
 - 失败任务会退还额度。
 - 每位用户同时最多拥有 3 个活跃任务。
 
-## 10. 配置参考
+> 注：来源页面在 `submit_kernel` 参数表中写“每个算子消耗 1 个提交额度”，而在本节写“每次 `submit_kernel` 消耗 1 个提交额度”，两处口径不一致；实际扣减以服务端返回和 `get_credits` 查询结果为准。
+
+## 9. 配置参考
 
 | 环境变量                          | 默认值                  | 说明                                                            |
 | --------------------------------- | ----------------------- | --------------------------------------------------------------- |
@@ -431,7 +436,7 @@ flowchart TD
 | `BENCHSITE_API_RETRY_DELAY_SEC`   | 1.5                     | 线性退避基础延迟，乘以重试次数                                  |
 | `BENCHSITE_MCP_VERSION_CHECK_SEC` | 3600                    | 运行中检查最新版本的缓存时长，升级提示每个 MCP 进程最多展示一次 |
 
-## 11. 常见问题
+## 10. 常见问题
 
 ### `BENCHSITE_API_TOKEN is not set`
 
@@ -483,7 +488,7 @@ uvx 每次启动都需要解析并缓存依赖，即使依赖已经缓存也有�
 
 当前配置绕过了自动升级，或者 MCP 进程在新版本发布前已经启动。保存工作后重启 MCP 服务，让新版启动器先更新再启动。
 
-## 12. 相关资源
+## 11. 相关资源
 
 - [CANNBench 文档首页](https://cannbench.com/docs)
 - [提交校验与评测约束](https://cannbench.com/docs/submission-validation)
