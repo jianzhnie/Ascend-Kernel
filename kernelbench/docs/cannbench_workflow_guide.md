@@ -2,6 +2,8 @@
 
 > 信息来源：[CANNBench 官网](https://cannbench.com/)、CANNBench 公开 API（`/api/benchmarks`、`/api/meta/runners`、`/api/meta/mcp-version`）及本站收录的 CANNBench 官方文档。
 > 核对日期：2026-12-26。线上版本号、配额和硬件在线状态会变化，实际操作以提交页和 API 实时返回为准。
+>
+> **动态值说明**：评测集版本、接受提交版本、算子数量、测例数量、在线 Runner 数量和配额都可能变化。本文保留核对时的示例值用于解释流程，实际提交前应以 Web UI 和 API 的实时返回为准。
 
 ## 1. 一句话看懂整条流程
 
@@ -49,6 +51,23 @@ flowchart LR
 | `950dt` | 950DT | 同上 |
 
 注意：**提交时选的硬件要和排行榜比较的硬件一致**。不同硬件的耗时和性能分不能直接横向比较。
+
+### 2.3 提交前刷新动态信息
+
+不要把本文中的版本、硬件在线状态或配额当作永久配置。提交前可以直接查询当前控制面：
+
+```bash
+# 当前评测集、版本和接受提交版本
+curl -fsSL https://cannbench.com/api/benchmarks | jq .
+
+# 在线 Runner 与硬件池
+curl -fsSL https://cannbench.com/api/meta/runners | jq .
+
+# MCP 工具包版本和版本化下载地址
+curl -fsSL https://cannbench.com/api/meta/mcp-version | jq .
+```
+
+建议把这些响应和 `job_id` 一起保存到实验记录中，便于复盘“代码、评测集版本、硬件和服务端版本”是否一致。
 
 ## 3. 第一步：读懂算子任务规格（契约）
 
@@ -345,7 +364,7 @@ flowchart TD
 
 ## 10. 参考链接与本地文档
 
-- 官网与平台页面：[首页](https://cannbench.com/) · [评测集](https://cannbench.com/benchmarks) · [提交页](https://cannbench.com/submit) · [排行榜](https://cannbench.com/leaderboard) · [账户 Token](https://cannbench.com/account) · [任务列表](https://cannbench.com/jobs)
+- 官网与平台页面：[首页](https://cannbench.com/) · [评测集](https://cannbench.com/benchmarks) · [提交页](https://cannbench.com/submit) · [排行榜](https://cannbench.com/leaderboard) · [账户 Token](https://cannbench.com/account) · [任务列表](https://cannbench.com/workspace/jobs)
 - 开源仓库：[cann-bench 仓库](https://gitcode.com/cann/cann-bench) · [官方示例脚手架](https://gitcode.com/cann/cann-bench/tree/master/examples) · [cann-bench 评测输入与接口规范](https://gitcode.com/cann/cann-bench/blob/master/docs/spec/submission_spec.md)
 - 本仓库配套文档：
   - [文档导航](README.md)
