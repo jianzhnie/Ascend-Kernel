@@ -396,15 +396,15 @@ GET /api/jobs?limit={n}&status={s}&benchmark_slug={slug}
 Agent 的标准评测循环如下：
 
 ```mermaid
-flowchart TD
-    A[whoami：确认鉴权] --> B[list_runners：确认硬件在线]
-    B --> C[list_benchmarks：获取评测集 slug]
-    C --> D[get_benchmark_task：获取算子规格]
-    D --> E[准备提交目录或 ZIP]
-    E --> F[submit_kernel：提交并获取 job_id]
-    F --> G[get_job_status：轮询至终态]
-    G --> H[get_job_results：读取结果]
-    G --> I[get_job_logs：按需读取日志]
+flowchart TB
+    A["whoami"] --> B["list_runners"]
+    B --> C["list_benchmarks"]
+    C --> D["get_benchmark_task"]
+    D --> E["准备提交"]
+    E --> F["submit_kernel"]
+    F --> G["get_job_status"]
+    G --> H["get_job_results"]
+    G --> I["get_job_logs"]
 ```
 
 提交格式要求：
