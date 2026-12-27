@@ -10,15 +10,15 @@
 CANNBench 评测的核心思路是：**给你统一的算子规格，你交一个能构建、能安装的实现包，平台在真实昇腾 NPU 上先查精度、再测性能，最后把成绩按“方案（聚合码）”合并到排行榜上比较。**
 
 ```mermaid
-flowchart LR
-    A[读取任务规格<br/>desc / proto / cases / golden] --> B[生成算子实现<br/>Ascend C / Triton / TileLang]
-    B --> C[本地验证<br/>对齐 golden 精度]
-    C --> D[按规范打包 ZIP<br/>build.sh + cann_bench/]
-    D --> E[提交到 CANNBench<br/>Web / MCP / CLI]
-    E --> F[Runner 在昇腾 NPU 评测<br/>构建 → 精度 → 性能 → 行为]
-    F --> G{通过且公开?}
-    G -->|是| H[计入方案最佳贡献<br/>参与排行榜与方案对比]
-    G -->|否| I[查看 job 日志与产物<br/>修改后迭代重交]
+flowchart TB
+    A["读取规格"] --> B["生成实现"]
+    B --> C["本地精度验证"]
+    C --> D["打包 ZIP"]
+    D --> E["Web / MCP / CLI 提交"]
+    E --> F["Runner 构建与评测"]
+    F --> G{"通过且公开"}
+    G -->|是| H["进入方案与榜单"]
+    G -->|否| I["查看日志并迭代"]
     I --> B
 ```
 
@@ -47,7 +47,7 @@ flowchart LR
 | `target_hardware` | 页面标签 / 别名 | 说明 |
 |---|---|---|
 | `910b2` | 910B2 | MCP 文档示例值，是否可提交以 Runner API 实时返回为准 |
-| `910c` | 910C / A3 | 页面常用目标，在线 Runner 数量实时查询 |
+| `910c` | A3（设备型号 910C） | CLI 页面标签为 A3，API/CLI 字段使用 `910c`；在线 Runner 数量实时查询 |
 | `950pr` | 950PR | 提交前用 `/api/meta/runners` 或 MCP `list_runners` 确认在线状态 |
 | `950dt` | 950DT | 同上 |
 
@@ -223,28 +223,14 @@ curl -X POST "https://cannbench.com/api/submissions" \
 ### 6.3 评测在后台怎么跑
 
 ```mermaid
-sequenceDiagram
-    participant U as 提交者 / Agent
-    participant W as CANNBench 网站
-    participant R as 昇腾 NPU Runner (cann-bench)
-    participant L as 排行榜 / 对比页
-
-    U->>W: 上传 ZIP + benchmark/hardware/Tag/聚合码
-    W->>W: 网站校验（ZIP 安全/布局/manifest/算子选择/安全扫描）
-    alt 校验失败
-        W-->>U: 返回 WEB-ZIP-* / WEB-SUBMIT-* 错误与修复建议
-    else 校验通过
-        W->>W: 额度扣减、排队调度（SHA-256 相同直接复用旧提交）
-        R->>W: 下载归一化 ZIP
-        R->>R: build.sh 构建 → 安装 wheel → 接口发现
-        R->>R: 精度校验 → 性能计时（逐测例核函数耗时）→ 运行行为检查
-        R-->>W: 回传阶段状态、得分、日志与产物
-        U->>W: GET /api/jobs/{job_id} 或 get_job_status 轮询
-        alt 通过且非私有
-            W->>L: 更新方案最佳贡献（异步刷新活跃贡献索引）
-        end
-        U->>W: 获取 logs / artifacts（或 get_job_logs / get_job_results）
-    end
+flowchart TB
+    A["上传 ZIP"] --> B["网站校验"]
+    B -->|通过| C["排队与去重"]
+    C --> D["Runner 构建"]
+    D --> E["精度与性能评测"]
+    E --> F["返回状态与结果"]
+    F --> G["榜单异步刷新"]
+    B -->|失败| H["返回错误码"]
 ```
 
 **任务终态**（CLI 生成的 REST 轮询脚本使用以下集合）：
@@ -359,13 +345,10 @@ score_i =
 
 ```mermaid
 flowchart TB
-    subgraph 方案A["聚合码 A（公开 Tag：Team-Alpha）"]
-        J1[成员甲的 Job<br/>算子 exp 得分 92] --> B1[方案 A 的 exp 最佳贡献：92]
-        J2[成员乙的 Job<br/>算子 exp 得分 88（失效）] -.不再计入.-> B1
-        J3[成员乙的 Job<br/>算子 swi_glu 得分 85] --> B2[方案 A 的 swi_glu 最佳贡献：85]
-        B1 --> SUM[方案 A 聚合成绩<br/>各算子最佳贡献合并]
-        B2 --> SUM
-    end
+    A["聚合码 A"] --> B["exp 最佳贡献"]
+    A --> C["swi_glu 最佳贡献"]
+    B --> D["方案总分"]
+    C --> D
 ```
 
 结合官网榜单规则和提交页提示，核心机制如下：
@@ -392,17 +375,14 @@ flowchart TB
 ### 8.3 一次科学的横向对比流程
 
 ```mermaid
-flowchart TD
-    A[明确对比目标<br/>比模型/Agent/实现策略] --> B[固定实验条件<br/>同一 benchmark_slug + 版本线 + target_hardware]
-    B --> C[公开非私有提交<br/>统一 job_tag 便于识别]
-    C --> D[等任务到达终态<br/>核对精度通过率而非只看总分]
-    D --> E{分数或排名不符合预期?}
-    E -->|精度失败| F[下载 logs.json 定位失败算子/用例<br/>对照 golden.py 修正]
-    E -->|性能偏低| G[展开逐算子贡献<br/>看几何平均加速比与相对硬件基线表现]
-    F --> H[修改代码后重新打包提交]
-    G --> H
-    E -->|成绩满意| I[确认活跃贡献未被更优 Job 顶替]
-    I --> J[在 Compare 页选 2–5 个同范围方案对比并导出报告]
+flowchart TB
+    A["明确比较目标"] --> B["固定评测集、版本、硬件"]
+    B --> C["提交公开结果"]
+    C --> D["等待终态并核对精度"]
+    D --> E{"结果是否满意"}
+    E -->|否| F["查看日志并优化"]
+    F --> C
+    E -->|是| G["比较同范围方案并导出报告"]
 ```
 
 ## 9. 最小闭环实战模板（以 `exp` 为例）
