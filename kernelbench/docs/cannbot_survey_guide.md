@@ -12,13 +12,13 @@ CANNBot 不是单一模型，也不是只负责生成代码的聊天机器人。
 
 一次完整的 CANNBot 任务通常经过以下环节：
 
-1. 由 [`cannbot`](https://gitcode.com/cann/cannbot) 选择插件和工作流。
-2. 由 Agent 调用 [`cannbot-skills`](https://gitcode.com/cann/cannbot-skills) 中的设计、编码、调试和优化能力。
-3. 由 [`cannbot-knowledge`](https://gitcode.com/cann/cannbot-knowledge) 提供带来源、版本和适用边界的 CANN 知识。
-4. 需要表达复杂片上存储、数据搬运和计算流水时，使用 [`cannbot-dsl`](https://gitcode.com/cann/cannbot-dsl)。
+1. 由 [cannbot](https://gitcode.com/cann/cannbot) 选择插件和工作流。
+2. 由 Agent 调用 [cannbot-skills](https://gitcode.com/cann/cannbot-skills) 中的设计、编码、调试和优化能力。
+3. 由 [cannbot-knowledge](https://gitcode.com/cann/cannbot-knowledge) 提供带来源、版本和适用边界的 CANN 知识。
+4. 需要表达复杂片上存储、数据搬运和计算流水时，使用 [cannbot-dsl](https://gitcode.com/cann/cannbot-dsl)。
 5. 在真实设备和工具链上完成编译、运行、精度对拍与性能分析。
-6. 使用 [`cann-bench`](https://gitcode.com/cann/cann-bench) 对候选结果进行统一评测。
-7. 使用 [`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) 记录 Agent 行为并支持观测、捕获、审计和评测。
+6. 使用 [cann-bench](https://gitcode.com/cann/cann-bench) 对候选结果进行统一评测。
+7. 使用 [cannbot-sentry](https://gitcode.com/cann/cannbot-sentry) 记录 Agent 行为并支持观测、捕获、审计和评测。
 8. 通过正确性、性能、审计和回归门禁后，再沉淀 Skill、知识卡、模板或实验资产。
 
 ### 1.1 核心仓库清单与证据边界
@@ -29,13 +29,13 @@ CANNBot 不是单一模型，也不是只负责生成代码的聊天机器人。
 
 | 仓库与地址 | 主要职责 | 主要产物 | 当前公开状态 | 简单理解 |
 |---|---|---|---|---|
-| [`cannbot`](https://gitcode.com/cann/cannbot) | 应用入口、插件安装和工作流编排 | Plugin、Agent、Workflow、Hook、安装包 | [官方门户](https://gitcode.com/org/cann/cannbot/)提供整包和插件安装入口，插件清单持续演进 | 应用入口 |
-| [`cannbot-skills`](https://gitcode.com/cann/cannbot-skills) | 可复用的领域技能和工程模板 | Skill、Agent 配置、脚本、参考资料 | README 说明部分迁移插件副本已删除或冻结，安装器将其交给 `cannbot` 发行包 | 能力模块仓 |
-| [`cannbot-knowledge`](https://gitcode.com/cann/cannbot-knowledge) | 可追溯知识卡和只读检索服务 | Markdown 知识卡、索引、MCP `discover/search/read_card` | MCP 服务已公开，索引过期时采用 fail-closed 语义 | 领域知识底座 |
-| [`cannbot-dsl`](https://gitcode.com/cann/cannbot-dsl) | 面向 Agent 的复杂算子 Python DSL | Host/Kernel API、算子样例、测试、wheel | [0.8.5 发布说明](https://cannbot-dsl.gitcode.com/en/release-notes/0.8.5.html)显示该版本已发布，具体工具链兼容性仍需按环境核对 | 算子编程抽象层 |
-| [`cann-bench`](https://gitcode.com/cann/cann-bench) | CANN 代码任务统一评测 | 任务集、Golden、测例、评测器、报告 | [Season 2 迁移说明](https://gitcode.com/cann/cann-bench/blob/master/docs/guide/season2_migration.md)列出 60 个算子和 5 个等级，Season 1 的 53 个任务归档 | 统一评测基准 |
-| [`cannbot-sentry`](https://gitcode.com/cann/cannbot-sentry) | Agent 运行观测、上下文捕获、审计和评测 | Insight、CPX、Sift 规划、运行报告 | [公开 README](https://gitcode.com/cann/cannbot-sentry)标明仓库新建中，`insight` 与 `cpx` 正在迁入，`sift` 尚待迁入 | 质量与可观测性系统 |
-| [`cannbot-rsi`](https://gitcode.com/cann/cannbot-rsi) | 递归自改进方向的关联扩展 | 可能涉及策略、记忆、沙箱和版本演进 | 未列入当前 SIG 核心清单，公开权威版本状态不足，使用前应核对仓库 README、分支和提交历史 | 持续改进方向 |
+| [cannbot](https://gitcode.com/cann/cannbot) | 应用入口、插件安装和工作流编排 | Plugin、Agent、Workflow、Hook、安装包 | [官方门户](https://gitcode.com/org/cann/cannbot/)提供整包和插件安装入口，插件清单持续演进 | 应用入口 |
+| [cannbot-skills](https://gitcode.com/cann/cannbot-skills) | 可复用的领域技能和工程模板 | Skill、Agent 配置、脚本、参考资料 | README 说明部分迁移插件副本已删除或冻结，安装器将其交给 `cannbot` 发行包 | 能力模块仓 |
+| [cannbot-knowledge](https://gitcode.com/cann/cannbot-knowledge) | 可追溯知识卡和只读检索服务 | Markdown 知识卡、索引、MCP `discover/search/read_card` | MCP 服务已公开，索引过期时采用 fail-closed 语义 | 领域知识底座 |
+| [cannbot-dsl](https://gitcode.com/cann/cannbot-dsl) | 面向 Agent 的复杂算子 Python DSL | Host/Kernel API、算子样例、测试、wheel | [0.8.5 发布说明](https://cannbot-dsl.gitcode.com/en/release-notes/0.8.5.html)显示该版本已发布，具体工具链兼容性仍需按环境核对 | 算子编程抽象层 |
+| [cann-bench](https://gitcode.com/cann/cann-bench) | CANN 代码任务统一评测 | 任务集、Golden、测例、评测器、报告 | [Season 2 迁移说明](https://gitcode.com/cann/cann-bench/blob/master/docs/guide/season2_migration.md)列出 60 个算子和 5 个等级，Season 1 的 53 个任务归档 | 统一评测基准 |
+| [cannbot-sentry](https://gitcode.com/cann/cannbot-sentry) | Agent 运行观测、上下文捕获、审计和评测 | Insight、CPX、Sift 规划、运行报告 | [公开 README](https://gitcode.com/cann/cannbot-sentry)标明仓库新建中，`insight` 与 `cpx` 正在迁入，`sift` 尚待迁入 | 质量与可观测性系统 |
+| [cannbot-rsi](https://gitcode.com/cann/cannbot-rsi) | 递归自改进方向的关联扩展 | 可能涉及策略、记忆、沙箱和版本演进 | 未列入当前 SIG 核心清单，公开权威版本状态不足，使用前应核对仓库 README、分支和提交历史 | 持续改进方向 |
 
 ## 3. 生态架构
 

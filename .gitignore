@@ -243,3 +243,32 @@ profiling/
 *.ndjson.gz
 *.pt
 reports/
+
+# CANNBot installation state and external plugin payloads. These are restored
+# locally by the installer and must not become repository dependencies.
+/.cannbot/
+/.codex/
+/asc-devkit
+/cann-samples
+/.agents/skills/*
+!/.agents/skills/ai-infra-optimization/
+!/.agents/skills/ai-infra-optimization/**
+!/.agents/skills/cannbench-operator-workflow/
+!/.agents/skills/cannbench-operator-workflow/**
+!/.agents/skills/code-review/
+!/.agents/skills/code-review/**
+
+# Standalone KernelBench experiments are kept outside the main repository
+# history. Existing tracked reference files remain visible to Git.
+kernelbench/
+
+# Keep generated Python caches ignored after the skill-link exceptions above.
+**/__pycache__/
+*.py[codz]
+
+# Local-only CANNBench development tree. The platform package is built from this tree.
+kernelbench/.artifacts/
+kernelbench/tools/rsi/*.json
+kernelbench/submission_package/build/
+kernelbench/submission_package/dist/
+kernelbench/submission_package/*.egg-info/

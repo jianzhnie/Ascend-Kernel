@@ -76,6 +76,8 @@ Keep `cann_bench` as the package name at the normalized ZIP root. Export each se
 
 For this repository, keep all CANNBench-specific source, tests, benchmarks, and packaging tools under `kernelbench/`. The level 1 and level 2 baseline lives in `kernelbench/cannbench_submission/`, its contract tests live in `kernelbench/tests/test_level1_level2.py`, the smoke benchmark is `kernelbench/tools/benchmark_level1_level2.py`, and the clean archive builder is `kernelbench/tools/build_cannbench_submission.py`. Do not place CANNBench implementation or evidence files in the root `tests/`, `benchmarks/`, or `scripts/` directories.
 
+`kernelbench/` is isolated from the main repository at runtime. A CANNBench module must not import `ascendkernel`, read files from the main repository, or rely on a symlink or copied source outside `kernelbench/`. Ascend C sources, TileLang programs, Triton kernels, launchers, and optional dependency probes belong inside the package tree. Validate the package from a clean staging directory so hidden repository imports are detected before submission.
+
 Before tuning, make the simplest correct path pass one representative case. Then add boundary handling, non-aligned dimensions, supported dtypes, and large cases. Keep backend-specific imports in backend-specific modules and report unsupported combinations explicitly.
 
 ### 5. Run local gates before packaging
