@@ -22,13 +22,13 @@ export CANN_BENCH_TOKEN='your-token'
 ## 2. CLI 工作流程
 
 ```mermaid
-flowchart TD
-    A[生成 CANNBench Token] --> B[导出 CANN_BENCH_TOKEN]
-    B --> C[准备包含 build.sh 的 ZIP]
-    C --> D[运行提交脚本]
-    D --> E[获得 job_id]
-    E --> F[运行结果轮询脚本]
-    F --> G[保存 job、日志和评测产物]
+flowchart TB
+    A["生成 Token"] --> B["导出环境变量"]
+    B --> C["准备 ZIP"]
+    C --> D["运行提交脚本"]
+    D --> E["获得 job_id"]
+    E --> F["轮询任务"]
+    F --> G["保存结果"]
 ```
 
 ## 3. 提交配置
@@ -38,7 +38,7 @@ CLI 页面生成脚本时可以配置以下字段：
 | 配置项 | 说明 |
 |---|---|
 | 评测集 | 选择目标 Benchmark，脚本中对应 `benchmark_slug` |
-| 目标硬件 | 当前页面支持 `910C`、`950PR`、`950DT`，默认选择 `910C` |
+| 目标硬件 | 页面将 `910c` 显示为 `A3`，并同时提供 `950PR`、`950DT`；具体可用值以提交页和 Runner API 当前返回为准 |
 | 提交标签 | 写入 `job_tag`，用于标记本次运行 |
 | 团队聚合码 | 写入 `aggregation_token`，用于榜单方案聚合 |
 | 私有提交 | 写入 `is_private=true`，启用后提交不在公开页面展示 |
@@ -121,7 +121,7 @@ fi
 
 BENCHSITE_URL='https://cannbench.com'
 SUBMISSION_ZIP="${1:-submission.zip}"
-DEFAULT_BENCHMARK_SLUG='kernel-bench'
+DEFAULT_BENCHMARK_SLUG='official-tasks'
 BENCHMARK_SLUG="${2:-$DEFAULT_BENCHMARK_SLUG}"
 TARGET_HARDWARE='910c'
 JOB_TAG='Agent CLI'
