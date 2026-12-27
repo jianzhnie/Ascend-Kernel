@@ -299,7 +299,7 @@ submission zip not found: <path>
 
 ```bash
 ls -lh submission.zip
-bash benchsite-submit.sh submission.zip kernel-bench
+bash benchsite-submit.sh submission.zip official-tasks
 ```
 
 ### 7.3 HTTP 非 2xx
