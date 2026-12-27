@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 任务目录共 60 个算子，覆盖 Level 1 到 Level 5。
-- 当前交付目标是按照 CANNBench `official-tasks` 2.1.1 的真实评分配置，使同一聚合方案的平台总分超过 8,000。平台 Job 返回的 `overall_score`、`perf_metric`、`score_weight_profile`、精度通过数和每算子分数是唯一有效证据。
+- 当前项目的本地实验目标是按照 CANNBench `official-tasks` 2.1.1 的评分配置，使同一聚合方案的平台总分超过 8,000。这是本项目的目标值，不是平台规定的准入门槛。平台 Job 返回的 `overall_score`、`perf_metric`、`score_weight_profile`、精度通过数和每算子分数是唯一有效证据。
 - `kernelbench/submission_package/cann_bench/` 已导出 60 个正式函数名。
 - Level 3、Level 4 和 Level 5 已将官方 PyTorch 参考实现复制到 standalone 包内，运行时不读取主仓库源文件。
 - 提交包使用 `cann_bench` distribution name，并由 `build.sh` 检查唯一的 `dist/cann_bench*.whl`。
