@@ -258,17 +258,7 @@ reports/
 !/.agents/skills/code-review/
 !/.agents/skills/code-review/**
 
-# Standalone KernelBench experiments are kept outside the main repository
-# history. Existing tracked reference files remain visible to Git.
-kernelbench/
 
 # Keep generated Python caches ignored after the skill-link exceptions above.
 **/__pycache__/
 *.py[codz]
-
-# Local-only CANNBench development tree. The platform package is built from this tree.
-kernelbench/.artifacts/
-kernelbench/tools/rsi/*.json
-kernelbench/submission_package/build/
-kernelbench/submission_package/dist/
-kernelbench/submission_package/*.egg-info/
