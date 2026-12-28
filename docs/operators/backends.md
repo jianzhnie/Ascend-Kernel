@@ -4,6 +4,10 @@
 
 [速度与精度](#速度与精度) · [运行五方对比](#运行五方对比) · [torch-npu](#torch-npu) · [Triton](#triton-ascend) · [TileLang](#tilelang-ascend) · [Ascend C](#ascend-c)
 
+## 三后端共同算子集合
+
+`ascendkernel.operator_catalog.COMMON_OPERATOR_NAMES` 定义了 TileLang、Ascend C 和 Triton 都提供的 78 个配对算子。每个后端的 `COMMON_OPERATORS` 都按同一组名称绑定到设备实现，导入时会校验名称和数量。跨后端配对使用共同集合，各后端专用算子继续由对应模块单独提供。
+
 ## 速度与精度
 
 五方使用相同输入。单卡标准 192 组、边界 189 组，双卡 16 组各记两个 Rank，合计 397 组、413 条记录。场景包含别名和多步组合，例如 `gqa`、`prompt` 与 `inference` 共用因果注意力。未配对的 Ring Attention、独立 Split-KV 合并和策略损失等仍可查[原始场景](raw_torch.md#场景索引)。
