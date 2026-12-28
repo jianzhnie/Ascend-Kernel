@@ -1,5 +1,6 @@
 """Ascend C operators with explicit device bindings and FP32 accumulation."""
 
+from ascendkernel.ascendc.common import COMMON_OPERATORS
 from ascendkernel.ascendc.runtime import program
 from ascendkernel.core.ops import (
     attention,
@@ -10,6 +11,7 @@ from ascendkernel.core.ops import (
     vector,
 )
 from ascendkernel.core.runtime import bind
+from ascendkernel.operator_catalog import COMMON_OPERATOR_COUNT, COMMON_OPERATOR_NAMES
 
 __all__ = [
     "activation",
@@ -48,6 +50,8 @@ __all__ = [
     "weight_only_gemm",
 ]
 
+__all__ = list(dict.fromkeys((*__all__, *COMMON_OPERATOR_NAMES)))
+
 bmm = bind(matmul.bmm, program)
 gemm = bind(matmul.gemm, program)
 grouped_gemm = bind(matmul.grouped_gemm, program)
@@ -82,3 +86,7 @@ permute_tokens = bind(routing.permute_tokens, program)
 combine_tokens = bind(routing.combine_tokens, program)
 expert_ffn = bind(routing.expert_ffn, program)
 topk_topp = bind(routing.topk_topp, program)
+
+assert len(COMMON_OPERATORS) == COMMON_OPERATOR_COUNT
+assert tuple(COMMON_OPERATORS) == COMMON_OPERATOR_NAMES
+globals().update(COMMON_OPERATORS)

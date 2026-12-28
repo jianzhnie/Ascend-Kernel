@@ -1,7 +1,9 @@
 """Triton kernels for Ascend NPUs."""
 
+from ascendkernel.operator_catalog import COMMON_OPERATOR_COUNT, COMMON_OPERATOR_NAMES
 from ascendkernel.triton.activation import clipped_swiglu, swiglu
 from ascendkernel.triton.attention import flash_attention
+from ascendkernel.triton.common import COMMON_OPERATORS
 from ascendkernel.triton.convolution import causal_conv1d, causal_conv1d_update
 from ascendkernel.triton.fused_normalization import (
     dropout_add_rms_norm,
@@ -110,6 +112,10 @@ from ascendkernel.triton.specialized import (
     solve_tril,
 )
 
+assert len(COMMON_OPERATORS) == COMMON_OPERATOR_COUNT
+assert tuple(COMMON_OPERATORS) == COMMON_OPERATOR_NAMES
+globals().update(COMMON_OPERATORS)
+
 __all__ = [
     "adamw_update",
     "add_rms_norm",
@@ -205,3 +211,5 @@ __all__ = [
     "varlen_prefill",
     "varlen_sparse_attention",
 ]
+
+__all__ = list(dict.fromkeys((*__all__, *COMMON_OPERATOR_NAMES)))
