@@ -7,9 +7,9 @@
 | 镜像 | `hyper-parallel-npu:cann9.1.0-torch214` |
 | 镜像 ID | `3517e0942670` |
 | 完整镜像摘要 | `3517e09426708aad1fcc8f04e005341bd2e6dc79c2e8326718b93de27daabe06` |
-| 大小 | 15.3 GB | 15.4 GB |
-| CANN | 9.1.0 | 9.2.1 |
-| Python | 3.12.13 | 3.12.16 |
+| 大小 | 15.3 GB | 
+| CANN | 9.1.0 | 
+| Python | 3.12.13 | 
 | 硬件 / 架构 | Ascend910 / AArch64 |
 
 
