@@ -16,6 +16,7 @@ def attention(
     *,
     causal: bool = False,
     keep: torch.Tensor | None = None,
+    scale: float | None = None,
 ) -> torch.Tensor:
     """BSHD attention with FP32 BMM, up to 2048 keys and right-aligned masking."""
     validate(query, key, value)
@@ -36,19 +37,21 @@ def attention(
     if keep is not None and keep.shape != (batch, length, keys):
         raise ValueError("expected mask [B,Sq,Sk]")
     groups = heads // key.size(2)
+    attention_scale = width**-0.5 if scale is None else scale
     q = query.transpose(1, 2).flatten(0, 1).float()
     k = key.transpose(1, 2).repeat_interleave(groups, 1).flatten(0, 1).float()
     v = value.transpose(1, 2).repeat_interleave(groups, 1).flatten(0, 1).float()
     scores = bmm(program, q, k.mT).view(batch, heads, length, keys)
+    scores = scores * attention_scale
     if causal:
         triangle = torch.ones(length, keys, dtype=torch.bool, device=query.device).tril(
             keys - length
         )
         keep = triangle.expand(batch, -1, -1) if keep is None else keep & triangle
     if keep is not None:
-        weights = scaled_masked_softmax(program, scores, width**-0.5, keep[:, None])
+        weights = scaled_masked_softmax(program, scores, 1.0, keep[:, None])
     else:
-        weights = softmax(program, scores * width**-0.5)
+        weights = softmax(program, scores)
     output = bmm(program, weights.flatten(0, 1), v)
     return (
         output.view(batch, heads, length, -1)
@@ -78,6 +81,7 @@ def indexed_attention(
     value: torch.Tensor,
     indices: torch.Tensor,
     lengths: torch.Tensor | None = None,
+    scale: float | None = None,
 ) -> torch.Tensor:
     """Gather selected KV rows or one-token pages before attention, ignoring padding."""
     validate(query, key, value)
@@ -110,6 +114,7 @@ def indexed_attention(
             key[pages].flatten(1, 2),
             value[pages].flatten(1, 2),
             keep=valid[:, None],
+            scale=scale,
         )
     if (
         key.size(0) != batch
@@ -126,6 +131,7 @@ def indexed_attention(
         key[batches, tokens].flatten(0, 1),
         value[batches, tokens].flatten(0, 1),
         keep=valid.reshape(batch * length, 1, -1),
+        scale=scale,
     )
     return output.view_as(query)
 

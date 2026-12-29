@@ -22,6 +22,7 @@ from ascendkernel.core.runtime import device_guard, raw_stream, torch
 ARCH = "dav-2201"
 KINDS = (
     "rms_norm",
+    "l2_norm",
     "softmax",
     "sum",
     "amax",
@@ -191,7 +192,7 @@ def vector(lib, stream, tensors, kind, parameters):
     valid = 0
     factors = (0.0, 0.0, 0.0)
     tile = (width,)
-    if kind in ("rms_norm", "softmax", "sum", "amax"):
+    if kind in ("rms_norm", "l2_norm", "softmax", "sum", "amax"):
         _, width, valid, epsilon = parameters
         count = first.size(0)
         factors = (epsilon, 0.0, 0.0)

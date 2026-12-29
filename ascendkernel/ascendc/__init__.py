@@ -1,5 +1,10 @@
 """Ascend C operators with explicit device bindings and FP32 accumulation."""
 
+from ascendkernel.ascendc.aligned import (
+    ASCENDC_DEVICE_OPERATORS,
+    TRITON_OPERATOR_NAMES,
+    TRITON_OPERATORS,
+)
 from ascendkernel.ascendc.common import COMMON_OPERATORS
 from ascendkernel.ascendc.runtime import program
 from ascendkernel.core.ops import (
@@ -90,3 +95,9 @@ topk_topp = bind(routing.topk_topp, program)
 assert len(COMMON_OPERATORS) == COMMON_OPERATOR_COUNT
 assert tuple(COMMON_OPERATORS) == COMMON_OPERATOR_NAMES
 globals().update(COMMON_OPERATORS)
+for operator_name, operator in TRITON_OPERATORS.items():
+    if operator_name not in globals():
+        globals()[operator_name] = operator
+for operator_name, operator in ASCENDC_DEVICE_OPERATORS.items():
+    globals()[operator_name] = operator
+__all__ = list(dict.fromkeys((*__all__, *TRITON_OPERATOR_NAMES)))

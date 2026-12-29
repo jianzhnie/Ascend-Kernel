@@ -6,7 +6,7 @@ namespace ascend_kernel {
 using namespace AscendC;
 
 enum VectorKind : uint32_t {
-    RMS, SOFTMAX, SUM, ABS_MAX, SILU, SIGMOID, GELU_TANH, SWIGLU,
+    RMS, L2, SOFTMAX, SUM, ABS_MAX, SILU, SIGMOID, GELU_TANH, SWIGLU,
     WEIGHTED_PAIR, ADAMW, TRANSPOSE, GATHER_ROWS, SCATTER_ROWS
 };
 
@@ -30,13 +30,15 @@ __aicore__ inline void Normalize(uint32_t kind, uint32_t width, uint32_t valid,
     auto work = BufferAt(3);
     auto scratch = BufferAt(4);
     auto scalar = BufferAt(5);
-    if (kind == RMS) {
+    if (kind == RMS || kind == L2) {
         Mul(work, x, x, width);
         PipeBarrier<PIPE_V>();
         ReduceSum(scalar, work, scratch, width);
         PipeBarrier<PIPE_V>();
-        Muls(scalar, scalar, 1.0f / valid, 8);
-        PipeBarrier<PIPE_V>();
+        if (kind == RMS) {
+            Muls(scalar, scalar, 1.0f / valid, 8);
+            PipeBarrier<PIPE_V>();
+        }
         Adds(scalar, scalar, epsilon, 8);
         PipeBarrier<PIPE_V>();
         Sqrt(scalar, scalar, 8);
@@ -49,7 +51,9 @@ __aicore__ inline void Normalize(uint32_t kind, uint32_t width, uint32_t valid,
             Div(output, x, work, width);
         }
         PipeBarrier<PIPE_V>();
-        Mul(output, output, weight, width);
+        if (kind == RMS) {
+            Mul(output, output, weight, width);
+        }
     } else if (kind == SOFTMAX) {
         ReduceMax(scalar, x, scratch, width, false);
         PipeBarrier<PIPE_ALL>();

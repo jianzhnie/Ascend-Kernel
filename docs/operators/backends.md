@@ -173,6 +173,8 @@ python3 -B -m benchmarks.triton_report "$out"/local-{standard,boundary}.jsonl \
 
 [场景注册表](../../benchmarks/validation/ascendc.py)连接 Cube 与向量两个设备入口。首次五方验证捕获了 14 种计算或搬运操作，所有场景都调用了 Ascend C，部分步骤由 PyTorch 或 HCCL 完成。详见[五方原始报告](https://github.com/jianzhnie/Ascend-Kernel/blob/82fab1c39744bdadc00bdb0ced936c61fd0d0509/docs/developer_reference/ascendc.md)。
 
+`ascendkernel.ascendc` 现在也导出 Triton 的专用入口，包括分页缓存、变长和稀疏注意力、采样、卷积、线性注意力以及 FP8/FP4 量化。共同算子继续通过 `ascendkernel.core.ops` 选择 Ascend C Cube、向量或打包内核，专用入口集中在 `ascendkernel.ascendc.aligned` 的对齐表中，因而三类入口可以使用同一组输入契约和验证用例。
+
 <details>
 <summary>展开 Ascend C 主机分块、设备执行与内存约束</summary>
 

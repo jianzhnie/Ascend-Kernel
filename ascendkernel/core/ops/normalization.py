@@ -23,6 +23,9 @@ def rows(
         if operation == "softmax":
             numerators = (x - x.amax(-1, keepdim=True)).exp()
             return numerators / rows(program, numerators, "sum")
+        if operation == "l2_norm":
+            squared_sum = rows(program, x.square(), "sum")
+            return x * torch.rsqrt(squared_sum + epsilon)
         blocks = torch.nn.functional.pad(x, (0, -width % 2048)).unflatten(
             -1, (-1, 2048)
         )
