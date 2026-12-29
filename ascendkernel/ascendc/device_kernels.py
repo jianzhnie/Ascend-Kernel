@@ -25,7 +25,6 @@ from ascendkernel.ascendc.device_cache import (
 from ascendkernel.ascendc.device_common import (
     bind,
     core_program,
-    grouped_gemm,
     indexed_attention,
     matmul_ops,
     quantization_ops,
@@ -76,7 +75,6 @@ from ascendkernel.ascendc.device_moe import (
 )
 from ascendkernel.ascendc.device_normalization import (
     chunk_cross_entropy,
-    cross_entropy,
     dropout_add_rms_norm,
     engram_gate,
     fused_linear_cross_entropy,
@@ -124,7 +122,6 @@ ASCENDC_DEVICE_OPERATORS: dict[str, FunctionType | type] = {
     "chunk_scaled_dot_kkt": chunk_scaled_dot_kkt,
     "clipped_swiglu": clipped_swiglu,
     "contiguous_grouped_gemm": contiguous_grouped_gemm,
-    "cross_entropy": cross_entropy,
     "dequantize_paged_kv_cache": dequantize_paged_kv_cache,
     "dsa_decode": dsa_decode,
     "dsa_prefill": dsa_prefill,
@@ -136,7 +133,6 @@ ASCENDC_DEVICE_OPERATORS: dict[str, FunctionType | type] = {
     "fused_linear_cross_entropy": fused_linear_cross_entropy,
     "gated_rms_norm": gated_rms_norm,
     "gla_recurrence": gla_recurrence,
-    "grouped_gemm": grouped_gemm,
     "indexed_attention": indexed_attention,
     "int8_gemm": int8_gemm,
     "kda_recurrence": kda_recurrence,
