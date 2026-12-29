@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ascendkernel.ascendc.device_common import core_program, torch, vector_ops
+from ascendkernel.ascendc.device_common import core_program, torch
 
 
 def rotary_position_embedding(
@@ -18,27 +18,23 @@ def rotary_position_embedding(
         raise ValueError("rotary_dimension must be a positive even prefix")
     if cosine.shape != (hidden_states.size(1), dimension) or sine.shape != cosine.shape:
         raise ValueError("cosine and sine must have shape [S, rotary_dimension]")
-    half = dimension // 2
-    prefix = hidden_states[..., :dimension]
-    if interleaved:
-        first, second = prefix[..., 0::2], prefix[..., 1::2]
-    else:
-        first, second = prefix[..., :half], prefix[..., half:]
-    cosine_pair = cosine[..., :half][None, :, None, :]
-    sine_pair = sine[..., :half][None, :, None, :]
-    first_rotated = vector_ops.combine(
-        core_program, first, cosine_pair, -second, sine_pair
+    batch_size, sequence_length, heads, hidden_dimension = hidden_states.shape
+    output = torch.empty_like(hidden_states, dtype=torch.float32)
+    core_program(
+        "rope",
+        batch_size,
+        sequence_length,
+        heads,
+        hidden_dimension,
+        dimension,
+        int(interleaved),
+    )(
+        hidden_states.float().contiguous(),
+        cosine.float().contiguous(),
+        sine.float().contiguous(),
+        output,
     )
-    second_rotated = vector_ops.combine(
-        core_program, second, cosine_pair, first, sine_pair
-    )
-    if interleaved:
-        rotated = torch.stack((first_rotated, second_rotated), dim=-1).flatten(-2)
-    else:
-        rotated = torch.cat((first_rotated, second_rotated), dim=-1)
-    if dimension == hidden_states.size(-1):
-        return rotated.to(hidden_states.dtype)
-    return torch.cat((rotated, hidden_states[..., dimension:]), dim=-1)
+    return output.to(hidden_states.dtype)
 
 
 def rotary_position_embedding_inplace(

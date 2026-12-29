@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ascendkernel.ascendc.device_common import torch
+from ascendkernel.ascendc.device_common import core_program, torch
 from ascendkernel.ascendc.device_rope import rotary_position_embedding_qk
 
 
@@ -17,21 +17,29 @@ def write_paged_kv_cache(
     """Write KV rows into cloned pages on the NPU."""
     updated_key_cache = key_cache.clone()
     updated_value_cache = value_cache.clone()
+    if key.numel() == 0:
+        return updated_key_cache, updated_value_cache
     block_size = key_cache.size(3)
-    for batch_index in range(key.size(0)):
-        for sequence_index in range(key.size(1)):
-            logical_position = int(positions[batch_index, sequence_index])
-            if logical_position < 0:
-                continue
-            block_index = block_table[batch_index, logical_position // block_size]
-            block_offset = logical_position % block_size
-            updated_key_cache[batch_index, block_index, :, block_offset] = key[
-                batch_index, sequence_index
-            ]
-            updated_value_cache[batch_index, block_index, :, block_offset] = value[
-                batch_index, sequence_index
-            ]
-    return updated_key_cache, updated_value_cache
+    batch_size, _, heads, _, head_dimension = key_cache.shape
+    key_cache_float = updated_key_cache.float().contiguous()
+    value_cache_float = updated_value_cache.float().contiguous()
+    core_program(
+        "paged_cache_write",
+        batch_size,
+        key.size(1),
+        key_cache.size(1),
+        heads,
+        block_size,
+        head_dimension,
+    )(
+        key_cache_float,
+        value_cache_float,
+        key.float().contiguous(),
+        value.float().contiguous(),
+        block_table.to(torch.int64).contiguous(),
+        positions.to(torch.int64).contiguous(),
+    )
+    return key_cache_float.to(key_cache.dtype), value_cache_float.to(value_cache.dtype)
 
 
 def read_paged_kv_cache(
@@ -45,26 +53,33 @@ def read_paged_kv_cache(
     maximum_length = int(cache_seqlens.max())
     key = torch.zeros(
         (batch_size, maximum_length, kv_heads, head_dimension),
-        dtype=key_cache.dtype,
+        dtype=torch.float32,
         device=key_cache.device,
     )
     value = torch.zeros_like(key)
     valid_mask = torch.zeros(
         (batch_size, maximum_length), dtype=torch.bool, device=key_cache.device
     )
-    for batch_index in range(batch_size):
-        sequence_length = int(cache_seqlens[batch_index])
-        for logical_position in range(sequence_length):
-            block_index = block_table[batch_index, logical_position // block_size]
-            block_offset = logical_position % block_size
-            key[batch_index, logical_position] = key_cache[
-                batch_index, block_index, :, block_offset
-            ]
-            value[batch_index, logical_position] = value_cache[
-                batch_index, block_index, :, block_offset
-            ]
-            valid_mask[batch_index, logical_position] = True
-    return key, value, valid_mask
+    if maximum_length == 0:
+        return key.to(key_cache.dtype), value.to(value_cache.dtype), valid_mask
+    core_program(
+        "paged_cache_read",
+        batch_size,
+        key_cache.size(1),
+        kv_heads,
+        block_size,
+        head_dimension,
+        maximum_length,
+    )(
+        key_cache.float().contiguous(),
+        value_cache.float().contiguous(),
+        block_table.to(torch.int64).contiguous(),
+        cache_seqlens.to(torch.int64).contiguous(),
+        key,
+        value,
+        valid_mask,
+    )
+    return key.to(key_cache.dtype), value.to(value_cache.dtype), valid_mask
 
 
 def rotary_qk_cache_update(

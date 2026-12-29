@@ -62,6 +62,19 @@ def clipped_swiglu(
 
 def quantize_fp8(hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize rows to the FP8 E4M3 reference format before a Cube launch."""
+    if not torch.is_grad_enabled() or not hidden_states.requires_grad:
+        rows = hidden_states.numel() // hidden_states.size(-1)
+        width = hidden_states.size(-1)
+        quantized = torch.empty(
+            (rows, width), dtype=torch.float32, device=hidden_states.device
+        )
+        scale = torch.empty(rows, dtype=torch.float32, device=hidden_states.device)
+        core_program("quantize_rows", rows, width, 2)(
+            hidden_states.float().contiguous().reshape(rows, width), quantized, scale
+        )
+        return quantized.reshape_as(hidden_states), scale.reshape(
+            hidden_states.shape[:-1]
+        )
     scale = hidden_states.float().abs().amax(dim=-1).clamp_min(1e-8) / 448.0
     normalized = hidden_states.float() / scale.unsqueeze(-1)
     exponent = normalized.abs().clamp_min(1e-8).log2().floor()
@@ -72,6 +85,19 @@ def quantize_fp8(hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
 
 def quantize_fp4(hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize rows to signed four-bit values before a Cube launch."""
+    if not torch.is_grad_enabled() or not hidden_states.requires_grad:
+        rows = hidden_states.numel() // hidden_states.size(-1)
+        width = hidden_states.size(-1)
+        quantized = torch.empty(
+            (rows, width), dtype=torch.int8, device=hidden_states.device
+        )
+        scale = torch.empty(rows, dtype=torch.float32, device=hidden_states.device)
+        core_program("quantize_rows", rows, width, 1)(
+            hidden_states.float().contiguous().reshape(rows, width), quantized, scale
+        )
+        return quantized.reshape_as(hidden_states), scale.reshape(
+            hidden_states.shape[:-1]
+        )
     scale = hidden_states.float().abs().amax(dim=-1).clamp_min(1e-8) / 7.0
     quantized = torch.round(hidden_states.float() / scale.unsqueeze(-1)).clamp(-7, 7)
     return quantized, scale

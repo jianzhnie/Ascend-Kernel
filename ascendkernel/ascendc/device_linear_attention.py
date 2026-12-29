@@ -65,6 +65,45 @@ def chunk_delta_h(
     initial_state: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Evaluate recurrent chunk states after device-side coefficient preparation."""
+    if not torch.is_grad_enabled() or not any(
+        tensor.requires_grad for tensor in (key, weights, updated_values, decay)
+    ):
+        batch_size, sequence_length, head_count, key_dimension = key.shape
+        value_dimension = updated_values.size(-1)
+        decay_width = 1 if decay.ndim == 3 else decay.size(-1)
+        initial = (
+            torch.zeros(
+                (batch_size, head_count, key_dimension, value_dimension),
+                dtype=torch.float32,
+                device=key.device,
+            )
+            if initial_state is None
+            else initial_state.float().contiguous()
+        )
+        states = torch.empty(
+            (batch_size, sequence_length, head_count, key_dimension, value_dimension),
+            dtype=torch.float32,
+            device=key.device,
+        )
+        final_state = torch.empty_like(initial)
+        core_program(
+            "chunk_delta_state",
+            batch_size,
+            sequence_length,
+            head_count,
+            key_dimension,
+            value_dimension,
+            decay_width,
+        )(
+            key.float().contiguous(),
+            weights.float().contiguous(),
+            updated_values.float().contiguous(),
+            decay.float().contiguous(),
+            initial,
+            states,
+            final_state,
+        )
+        return states
     if initial_state is None:
         state = torch.zeros(
             (key.size(0), key.size(2), key.size(3), updated_values.size(3)),
@@ -138,6 +177,43 @@ def rwkv_time_mix(
     initial_state: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate RWKV recurrence with Cube-backed query/state products."""
+    if not torch.is_grad_enabled() or not any(
+        tensor.requires_grad for tensor in (query, key, value, decay, bonus)
+    ):
+        batch_size, sequence_length, head_count, dimension = query.shape
+        initial = (
+            torch.zeros(
+                (batch_size, head_count, dimension, dimension),
+                dtype=torch.float32,
+                device=query.device,
+            )
+            if initial_state is None
+            else initial_state.float().contiguous()
+        )
+        output = torch.empty(
+            (batch_size, sequence_length, head_count, dimension),
+            dtype=torch.float32,
+            device=query.device,
+        )
+        final_state = torch.empty_like(initial)
+        core_program(
+            "rwkv_time_mix",
+            batch_size,
+            sequence_length,
+            head_count,
+            dimension,
+            1.0,
+        )(
+            query.float().contiguous(),
+            key.float().contiguous(),
+            value.float().contiguous(),
+            decay.float().contiguous(),
+            bonus.float().contiguous(),
+            initial,
+            output,
+            final_state,
+        )
+        return output.to(query.dtype), final_state
     if initial_state is None:
         state = torch.zeros(
             (query.size(0), query.size(2), query.size(3), query.size(3)),
@@ -185,6 +261,52 @@ def chunk_gated_delta_rule(
     del chunk_size
     value_heads = value.size(2)
     score_scale = key.size(-1) ** -0.5 if scale is None else scale
+    if not torch.is_grad_enabled() or not any(
+        tensor.requires_grad for tensor in (query, key, value, decay, beta)
+    ):
+        batch_size, sequence_length, query_heads, key_dimension = query.shape
+        value_dimension = value.size(-1)
+        key_heads = key.size(2)
+        decay_width = 1 if decay.ndim == 3 else decay.size(-1)
+        beta_width = 1 if beta.ndim == 3 else beta.size(-1)
+        initial = (
+            torch.zeros(
+                (batch_size, value_heads, key_dimension, value_dimension),
+                dtype=torch.float32,
+                device=query.device,
+            )
+            if initial_state is None
+            else initial_state.float().contiguous()
+        )
+        output = torch.empty(
+            (batch_size, sequence_length, value_heads, value_dimension),
+            dtype=torch.float32,
+            device=query.device,
+        )
+        final_state = torch.empty_like(initial)
+        core_program(
+            "gated_delta_rule",
+            batch_size,
+            sequence_length,
+            query_heads,
+            key_heads,
+            value_heads,
+            key_dimension,
+            value_dimension,
+            decay_width,
+            beta_width,
+            score_scale,
+        )(
+            query.float().contiguous(),
+            key.float().contiguous(),
+            value.float().contiguous(),
+            decay.float().contiguous(),
+            beta.float().contiguous(),
+            initial,
+            output,
+            final_state,
+        )
+        return output.to(query.dtype), final_state
     if initial_state is None:
         state = torch.zeros(
             (query.size(0), value_heads, key.size(-1), value.size(-1)),

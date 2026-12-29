@@ -52,6 +52,35 @@ def moe_token_unpermute(
         raise ValueError("topk must be positive and divide the permuted row count")
     if topk_weights is not None and topk_weights.shape != sorted_indices.shape:
         raise ValueError("topk_weights must match sorted_indices")
+    if not torch.is_grad_enabled() or not permuted_states.requires_grad:
+        token_count = sorted_indices.numel() // topk
+        width = permuted_states.size(-1)
+        weights = (
+            torch.ones(
+                sorted_indices.numel(),
+                dtype=torch.float32,
+                device=sorted_indices.device,
+            )
+            if topk_weights is None
+            else topk_weights.float().contiguous()
+        )
+        output = torch.empty(
+            (token_count, width), dtype=torch.float32, device=permuted_states.device
+        )
+        core_program(
+            "moe_unpermute",
+            sorted_indices.numel(),
+            token_count,
+            topk,
+            width,
+            int(topk_weights is not None),
+        )(
+            permuted_states.float().contiguous(),
+            sorted_indices.to(torch.int64).contiguous(),
+            weights,
+            output,
+        )
+        return output.to(permuted_states.dtype)
     inverse_indices = torch.argsort(sorted_indices.float(), stable=True)
     token_count = sorted_indices.numel() // topk
     gathered = index_rows(permuted_states, inverse_indices).reshape(
@@ -126,6 +155,26 @@ def moe_permute_with_padding(
     hidden_states: torch.Tensor, padded_indices: torch.Tensor, topk: int
 ) -> torch.Tensor:
     """Gather padded expert rows and zero invalid routes on the NPU."""
+    if not torch.is_grad_enabled() or not hidden_states.requires_grad:
+        if hidden_states.ndim != 2 or padded_indices.ndim != 1:
+            raise ValueError("hidden_states must be 2D and padded_indices must be 1D")
+        output = torch.empty(
+            (padded_indices.numel(), hidden_states.size(-1)),
+            dtype=torch.float32,
+            device=hidden_states.device,
+        )
+        core_program(
+            "moe_permute_padding",
+            padded_indices.numel(),
+            hidden_states.size(0),
+            topk,
+            hidden_states.size(-1),
+        )(
+            hidden_states.float().contiguous(),
+            padded_indices.to(torch.int64).contiguous(),
+            output,
+        )
+        return output.to(hidden_states.dtype)
     safe_indices = padded_indices.clamp_min(0)
     repeated = hidden_states.repeat_interleave(topk, dim=0)
     output = repeated.index_select(0, safe_indices)

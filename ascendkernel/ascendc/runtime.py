@@ -16,6 +16,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
 
+from ascendkernel.ascendc.runtime_bindings import configure_library
+from ascendkernel.ascendc.runtime_extended import (
+    EXTENDED_PROGRAM_NAMES,
+    extended_program,
+)
 from ascendkernel.core.ops.matmul import Projection
 from ascendkernel.core.runtime import device_guard, raw_stream, torch
 
@@ -104,16 +109,7 @@ def library() -> tuple[ctypes.CDLL, dict]:
             raise RuntimeError(f"Ascend C compilation failed\n{process.stdout}")
         duration = (time.perf_counter() - start) * 1000
         lib = ctypes.CDLL(str(binary))
-    pointer, integer = ctypes.c_void_p, ctypes.c_uint32
-    lib.launch_cube.argtypes = [pointer, integer] + [pointer] * 3 + [integer] * 6
-    lib.launch_vector.argtypes = (
-        [pointer, integer] + [pointer] * 7 + [integer] * 4 + [ctypes.c_float] * 3
-    )
-    lib.launch_packed.argtypes = (
-        [pointer, integer] + [pointer] * 3 + [integer] * 4 + [ctypes.c_float]
-    )
-    lib.launch_packed.restype = ctypes.c_int
-    lib.launch_cube.restype = lib.launch_vector.restype = ctypes.c_int
+    configure_library(lib)
     return lib, {
         "ascendc_compiler": version,
         "ascendc_arch": ARCH,
@@ -270,6 +266,10 @@ def program(name: str, *parameters):
             return project
 
         return bind_projection
+
+    if name in EXTENDED_PROGRAM_NAMES:
+        return extended_program(name, parameters, lib)
+
     if name in ("point", "row", "cube"):
         kind = parameters[0]
         if name == "cube":

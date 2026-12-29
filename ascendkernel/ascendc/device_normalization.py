@@ -155,6 +155,24 @@ def dropout_add_rms_norm(
         hidden_states, p=dropout_probability, training=True
     )
     total = dropped + residual
+    if hidden_states.size(-1) <= 4096 and (
+        not torch.is_grad_enabled()
+        or not any(tensor.requires_grad for tensor in (hidden_states, residual, weight))
+    ):
+        rows = total.numel() // total.size(-1)
+        width = total.size(-1)
+        output = torch.empty((rows, width), dtype=torch.float32, device=total.device)
+        summed = torch.empty_like(output)
+        core_program("fused_add_rms_norm", rows, width, epsilon)(
+            dropped.float().contiguous().reshape(rows, width),
+            residual.float().contiguous().reshape(rows, width),
+            weight.float().contiguous(),
+            output,
+            summed,
+        )
+        return output.reshape_as(total).to(hidden_states.dtype), summed.reshape_as(
+            total
+        )
     return rms_norm(total, weight, epsilon), total
 
 
@@ -165,6 +183,22 @@ def gated_rms_norm(
     epsilon: float = 1e-6,
 ) -> torch.Tensor:
     """Apply Ascend C RMS normalization followed by a SiLU gate."""
+    if hidden_states.size(-1) <= 4096 and (
+        not torch.is_grad_enabled()
+        or not any(tensor.requires_grad for tensor in (hidden_states, gate, weight))
+    ):
+        rows = hidden_states.numel() // hidden_states.size(-1)
+        width = hidden_states.size(-1)
+        output = torch.empty(
+            (rows, width), dtype=torch.float32, device=hidden_states.device
+        )
+        core_program("gated_rms_norm", rows, width, epsilon)(
+            hidden_states.float().contiguous().reshape(rows, width),
+            gate.float().contiguous().reshape(rows, width),
+            weight.float().contiguous(),
+            output,
+        )
+        return output.reshape_as(hidden_states).to(hidden_states.dtype)
     normalized = rms_norm(hidden_states, weight, epsilon)
     return normalized * vector_ops.activation(core_program, gate, "silu")
 

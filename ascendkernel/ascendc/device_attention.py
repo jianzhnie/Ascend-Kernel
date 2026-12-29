@@ -5,6 +5,7 @@ from __future__ import annotations
 from ascendkernel.ascendc.device_cache import read_paged_kv_cache
 from ascendkernel.ascendc.device_common import (
     attention,
+    core_program,
     indexed_attention,
     torch,
 )
@@ -19,14 +20,61 @@ def flash_attention(
     attention_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Run attention through Ascend C Cube and vector kernels."""
-    return attention(
-        query,
-        key,
-        value,
-        causal=is_causal,
-        keep=attention_mask,
-        scale=scale,
+    if (
+        query.ndim != 4
+        or key.ndim != 4
+        or value.ndim != 4
+        or query.size(0) != key.size(0)
+        or key.shape[:3] != value.shape[:3]
+        or query.size(-1) != key.size(-1)
+        or query.size(2) % key.size(2)
+        or (is_causal and query.size(1) > key.size(1))
+    ):
+        raise ValueError("expected matched BSHD attention tensors")
+    if attention_mask is not None and attention_mask.shape != (
+        query.size(0),
+        query.size(1),
+        key.size(1),
+    ):
+        raise ValueError("attention_mask must have shape [B,Q,K]")
+    if torch.is_grad_enabled() and (
+        query.requires_grad or key.requires_grad or value.requires_grad
+    ):
+        return attention(
+            query,
+            key,
+            value,
+            causal=is_causal,
+            keep=attention_mask,
+            scale=scale,
+        )
+    batch_size, query_length, query_heads, query_dimension = query.shape
+    key_length, key_heads, _ = key.shape[1:]
+    value_dimension = value.size(-1)
+    output = torch.empty(
+        (batch_size, query_length, query_heads, value_dimension),
+        dtype=torch.float32,
+        device=query.device,
     )
+    core_program(
+        "attention",
+        batch_size,
+        query_length,
+        key_length,
+        query_heads,
+        key_heads,
+        query_dimension,
+        value_dimension,
+        query_dimension**-0.5 if scale is None else scale,
+        int(is_causal),
+    )(
+        query.float().contiguous(),
+        key.float().contiguous(),
+        value.float().contiguous(),
+        None if attention_mask is None else attention_mask.to(torch.uint8).contiguous(),
+        output,
+    )
+    return output.to(query.dtype)
 
 
 def varlen_attention(
@@ -151,23 +199,19 @@ def paged_attention(
     key, value, valid_mask = read_paged_kv_cache(
         key_cache, value_cache, block_table, cache_seqlens
     )
-    output = torch.zeros_like(query)
-    for batch_index in range(query.size(0)):
-        sequence_length = int(cache_seqlens[batch_index])
-        if sequence_length == 0:
-            continue
-        output[batch_index] = flash_attention(
-            query[batch_index].unsqueeze(0),
-            key[batch_index, :sequence_length].unsqueeze(0),
-            value[batch_index, :sequence_length].unsqueeze(0),
-            scale=scale,
-            is_causal=is_causal,
-            attention_mask=valid_mask[batch_index, :sequence_length]
-            .unsqueeze(0)
-            .expand(1, query.size(1), sequence_length)
-            .contiguous(),
-        )[0]
-    return output
+    if key.size(1) == 0:
+        return torch.zeros_like(query)
+    attention_mask = valid_mask[:, None, :].expand(
+        query.size(0), query.size(1), key.size(1)
+    )
+    return flash_attention(
+        query,
+        key,
+        value,
+        scale=scale,
+        is_causal=is_causal,
+        attention_mask=attention_mask.contiguous(),
+    )
 
 
 def dsa_decode(
